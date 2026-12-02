@@ -28,7 +28,7 @@ test('header Register scrolls to the section, other register actions open the mo
         form: { id: 'form-1', version_number: 1, name: 'Registration' },
         sections: [{
           id: 'section-1',
-          section_key: 'TEAM',
+          section_key: 'participant_category',
           title: 'Team questions',
           display_order: 1,
           questions: [
@@ -163,4 +163,140 @@ test('header Register scrolls to the section, other register actions open the mo
   await expect(travelQuestion).toHaveAttribute('data-invalid', 'true');
   await expect(travelQuestion.getByRole('alert')).toContainText('The registration service requires this answer.');
   expect(page.url()).toBe(pageUrl);
+});
+
+test('team-section questions render on Step 1 and retain answers through submission', async ({ page }) => {
+  const edition = {
+    id: 'edition-1',
+    edition_code: 'MIIH_UPCOMING',
+    title: 'Made in India Hackathon',
+    status: 'OPEN',
+    min_team_size: 1,
+    max_team_size: 1,
+  };
+  let savedAnswers: Record<string, unknown>[] = [];
+  let submitted = false;
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path.endsWith('/public/editions')) return route.fulfill({ json: [edition] });
+    if (path.endsWith('/public/editions/MIIH_UPCOMING/content') || path.endsWith('/public/site-content/REGISTER')) {
+      return route.fulfill({ json: [] });
+    }
+    if (path.endsWith('/public/problem-statement-tracks') || path.endsWith('/public/challenge-domains')) {
+      return route.fulfill({ json: [] });
+    }
+    if (path.endsWith('/public/problem-statements')) return route.fulfill({ json: { items: [], total: 0 } });
+    if (path.endsWith('/public/editions/MIIH_UPCOMING/registration-config')) {
+      return route.fulfill({ json: {
+        edition,
+        domains: [{ id: 'domain-1', domain_name: 'AI' }],
+        form: { id: 'form-1', version_number: 17, name: 'Registration' },
+        sections: [{
+          id: 'team-section',
+          section_key: 'team',
+          title: 'Team questions',
+          description: 'Additional team information',
+          display_order: 1,
+          questions: [{
+            id: 'existing-referral-question-id',
+            field_key: 'have_any_referral_code_2',
+            question_label: 'Have Any Referral Code ?',
+            description: 'Enter a referral code if you have one.',
+            input_type: 'TEXT',
+            answer_scope: 'TEAM',
+            is_required: false,
+            is_active: true,
+            display_order: 9,
+            options: [],
+          }],
+        }, {
+          id: 'questions-section',
+          section_key: 'participant_category',
+          title: 'Questions',
+          display_order: 2,
+          questions: [{
+            id: 'other-question-id',
+            field_key: 'other_optional_question',
+            question_label: 'Anything else?',
+            input_type: 'TEXT',
+            answer_scope: 'TEAM',
+            is_required: false,
+            is_active: true,
+            display_order: 1,
+            options: [],
+          }],
+        }],
+        payment: {
+          button_label: 'Confirm',
+          payment_url: null,
+          payment_enabled: false,
+          payment_required: false,
+          proof_required: false,
+          fee_amount: 0,
+          team_size_pricing: [],
+        },
+        registration_enabled: true,
+      } });
+    }
+    if (path.endsWith('/registrations/MIIH_UPCOMING/start')) {
+      return route.fulfill({ json: { id: 'draft-1', edit_token: 'token-1' } });
+    }
+    if (path.endsWith('/registrations/draft-1/validation')) {
+      return route.fulfill({ json: { can_submit: true, errors: [] } });
+    }
+    if (path.endsWith('/registrations/draft-1/answers')) {
+      savedAnswers = (request.postDataJSON() as { answers: Record<string, unknown>[] }).answers;
+      return route.fulfill({ json: { saved: savedAnswers.length } });
+    }
+    if (path.endsWith('/registrations/draft-1/submit')) {
+      submitted = savedAnswers.some(answer =>
+        answer.question_id === 'existing-referral-question-id' && answer.value === 'REF-2027',
+      );
+      return route.fulfill({ json: {
+        team_id: 'MIH-TEST-1',
+        registration_code: 'MIIH-REG-1',
+        submitted_at: '2026-12-02T12:00:00Z',
+        payment_status: 'NOT_REQUIRED',
+      } });
+    }
+    if (path.endsWith('/registrations/draft-1/team')) return route.fulfill({ json: {} });
+    return route.fulfill({ json: {} });
+  });
+
+  await page.goto('/');
+  const menu = page.getByRole('button', { name: 'Open navigation' });
+  if (await menu.isVisible()) await menu.click();
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByRole('link', { name: 'Register', exact: true }).click();
+  await page.getByRole('link', { name: /Unlock your 2027 journey/ }).click();
+
+  const dialog = page.getByRole('dialog', { name: 'Register your team.' });
+  const referral = dialog.locator('[data-question="have_any_referral_code_2"]');
+  await dialog.locator('[data-validation-key="team-name"] input').fill('Referral Team');
+  await dialog.locator('[data-validation-key="team-domain"] select').selectOption('domain-1');
+  await dialog.locator('[data-validation-key="member-0-full_name"] input').fill('Test Leader');
+  await dialog.locator('[data-validation-key="member-0-email"] input').fill('leader@example.com');
+  await dialog.locator('[data-validation-key="member-0-mobile"] input').fill('9876543210');
+  await dialog.getByRole('radio', { name: 'No' }).check();
+
+  await expect(referral).toBeVisible();
+  await expect(referral.locator('label')).toHaveText('Have Any Referral Code ?');
+  await expect(referral.locator('label')).not.toContainText('*');
+  await referral.locator('input').fill('REF-2027');
+  await dialog.getByRole('button', { name: 'Save & continue →' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Registration questions' })).toBeVisible();
+  await expect(dialog.locator('[data-question="have_any_referral_code_2"]')).toHaveCount(0);
+
+  await dialog.getByRole('button', { name: '← Back to team' }).click();
+  await expect(referral.locator('input')).toHaveValue('REF-2027');
+  await dialog.getByRole('button', { name: 'Save & continue →' }).click();
+  await expect(dialog.locator('[data-question="have_any_referral_code_2"]')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Save & continue →' }).click();
+  expect(savedAnswers).toContainEqual({
+    question_id: 'existing-referral-question-id',
+    value: 'REF-2027',
+  });
+  await dialog.getByRole('button', { name: 'Submit team registration →' }).click();
+  await expect(dialog.getByRole('heading', { name: 'Team registration submitted!' })).toBeVisible();
+  expect(submitted).toBe(true);
 });

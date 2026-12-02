@@ -287,6 +287,11 @@ async def record_payment(db,rid,token,payload):
           SET payment_setting_id=:pid WHERE id=:rid'''),{'pid':pay['id'],'rid':rid})
     if not pay:
         raise HTTPException(409,'Payment is not configured yet')
+    test_free=(reg['edition_code']=='MIIH_TEST_48H' and not pay['payment_required']
+               and not pay['proof_required'] and float(pay['fee_amount'])==0)
+    if not pay['payment_required'] or test_free:
+        await db.commit()
+        return {'status':'NOT_REQUIRED','message':'Payment is not required for this registration'}
     team_size=await scalar(db,'''SELECT count(*) FROM public.team_members WHERE registration_id=:rid''',{'rid':rid})
     try:
         pricing=payment_rules_from_config(pay.get('team_size_pricing'),pay.get('fee_amount'),pay.get('razorpay_payment_url'))
@@ -301,10 +306,14 @@ async def record_payment(db,rid,token,payload):
         raise HTTPException(409,'Payment fee is not configured for this team size')
     if not safe_payment_link(payment_url,True):
         raise HTTPException(409,'Payment link is not configured for this team size')
-    asset=await one(db,'''SELECT id FROM public.file_assets WHERE id=:id
-       AND registration_id=:rid AND storage_bucket='miih-registration-private'
-       AND mime_type LIKE 'image/%' ''',{'id':payload.proof_file_id,'rid':rid})
-    if not asset:raise HTTPException(422,'Payment screenshot must belong to this registration')
+    if pay['proof_required']:
+        if payload.proof_file_id is None:
+            raise HTTPException(422,'Payment screenshot is required')
+        asset=await one(db,'''SELECT id FROM public.file_assets WHERE id=:id
+           AND registration_id=:rid AND storage_bucket='miih-registration-private'
+           AND mime_type IN ('image/jpeg','image/png','image/webp') ''',
+           {'id':payload.proof_file_id,'rid':rid})
+        if not asset:raise HTTPException(422,'Payment screenshot must belong to this registration')
     from sqlalchemy import text
     await db.execute(text('''INSERT INTO public.payment_submissions
       (registration_id,payment_setting_id,transaction_id,proof_file_id,claimed_amount,currency)
@@ -325,7 +334,7 @@ async def record_payment(db,rid,token,payload):
                DO UPDATE SET answer_json=EXCLUDED.answer_json,uploaded_file_id=EXCLUDED.uploaded_file_id'''),
                {'rid':rid,'q':q['id'],'json':__import__('json').dumps(value),'fid':fid})
     await db.commit()
-    return {'status':'PENDING','message':'Payment evidence saved. You can submit registration now; admin approval is not required.'}
+    return {'status':'PENDING','message':'Payment evidence saved and is pending administrator verification.'}
 
 async def errors(db,rid,token):
     reg=await RegistrationRepository(db).registration(rid)

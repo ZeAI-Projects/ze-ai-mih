@@ -210,11 +210,19 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
   },[open,onClose]);
   const questions = useMemo(()=>config?.sections.flatMap(s=>s.questions).filter(q=>q.is_active!==false&&!isChennaiTravelQuestion(q))||[],[config]);
   const details=useMemo(()=>config?.sections.map(s=>({...s,questions:s.questions.filter(q=>q.is_active!==false&&!isChennaiTravelQuestion(q)&&!CANONICAL.has(q.field_key)&&q.input_type!=='DERIVED')})).filter(s=>s.questions.length) || [],[config]);
+  const teamDetails=useMemo(()=>details.filter(s=>s.section_key.trim().toLowerCase()==='team'),[details]);
+  const questionDetails=useMemo(()=>details.filter(s=>s.section_key.trim().toLowerCase()!=='team'),[details]);
   const answerRows=useMemo<AnswerRow[]>(()=>details.flatMap(s=>s.questions.flatMap((q):AnswerRow[]=>{
     if(isPitchDependent(q) && team.investor_pitch_interest!==true)return [];
     const count=(q.answer_scope==='MEMBER')?members.length:(q.answer_scope==='LEADER'?1:0);
     return count?Array.from({length:count},(_,i)=>({question:q,member_order:i+1,value:answers[fieldKey(q,i+1)]})): [{question:q,member_order:undefined,value:answers[fieldKey(q)]}];
   })),[details,members.length,answers,team.investor_pitch_interest]);
+  const stepForQuestion=(question:Question)=>config?.sections.find(s=>s.questions.some(q=>q.id===question.id))?.section_key.trim().toLowerCase()==='team'?0:1;
+  const renderQuestionSections=(sections:FormSection[])=>sections.map(s=>{
+    const visible=s.questions.filter(q=>!isPitchDependent(q)||team.investor_pitch_interest===true);
+    if(!visible.length)return null;
+    return <section className="miih-question-section" key={s.id}><h4>{s.title}</h4>{s.description&&<p>{s.description}</p>}{visible.map((q:Question)=>(q.answer_scope==='MEMBER'||q.answer_scope==='LEADER')?Array.from({length:q.answer_scope==='LEADER'?1:members.length},(_,i)=>{const key=`question-${fieldKey(q,i+1)}`;return <div key={`${q.id}-${i}`}><small className="miih-member-tag">{i===0?'Leader':`Member ${i+1}`}: {members[i]?.full_name||'Participant'}</small><QuestionField question={q} value={answers[fieldKey(q,i+1)]} onChange={v=>setAnswer(q,i+1,v)} onFile={f=>uploadAnswer(q,i+1,f)} busy={busy} uploadState={uploads[fieldKey(q,i+1)]} onRemove={()=>removeUpload(q,i+1)} validationKey={key} issue={validationIssue||undefined}/></div>;}):<QuestionField key={q.id} question={q} value={answers[fieldKey(q)]} onChange={v=>setAnswer(q,undefined,v)} onFile={f=>uploadAnswer(q,undefined,f)} busy={busy} uploadState={uploads[fieldKey(q)]} onRemove={()=>removeUpload(q)} validationKey={`question-${fieldKey(q)}`} issue={validationIssue||undefined}/>)}</section>;
+  });
   const findQuestion=(key:string)=>questions.find(q=>q.field_key===key);
   const must=(key:string)=>findQuestion(key)?.is_required===true;
   const questionLabel=(key:string,fallback:string)=>cleanLabel(findQuestion(key)?.question_label||fallback);
@@ -243,7 +251,8 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
     return null;
   }
   const answersValid=answerRows.every(a=>fieldValid(a.question,a.value));
-  const paymentFree=CODE==='MIIH_TEST_48H' && config?.payment?.payment_required===false && config?.payment?.payment_enabled===false;
+  const paymentFree=config?.payment?.payment_required===false;
+  const proofRequired=config?.payment?.proof_required!==false;
   const paymentRules=config?.payment.team_size_pricing||[];
   const paymentRule=paymentRules.reduce<(typeof paymentRules)[number]|undefined>(
     (selected,rule)=>rule.min_members<=members.length&&(!selected||rule.min_members>selected.min_members)?rule:selected,
@@ -322,7 +331,7 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
     if(!draft)return;
     if(!answersValid){
       const row=answerRows.find(a=>!fieldValid(a.question,a.value));
-      if(row)reportValidation({key:validationKeyForAnswer(row),message:`${cleanLabel(row.question.question_label)}${row.member_order?` (Member ${row.member_order})`:''}: ${row.value===undefined||row.value===null||row.value===''?'This field is required.':'Please enter a valid answer.'}`});
+      if(row){setStep(stepForQuestion(row.question));reportValidation({key:validationKeyForAnswer(row),message:`${cleanLabel(row.question.question_label)}${row.member_order?` (Member ${row.member_order})`:''}: ${row.value===undefined||row.value===null||row.value===''?'This field is required.':'Please enter a valid answer.'}`});}
       return;
     }
     const rows=answerRows.map(r=>({question_id:r.question.id,...(r.member_order?{member_order:r.member_order}:{}),...((r.value===undefined||r.value===null||r.value==='')?{clear:true}:r.question.input_type==='FILE'||r.question.input_type==='IMAGE'?{file_id:r.value}:{value:normalizeValue(r.question,r.value)})}));
@@ -354,8 +363,8 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
     }catch(e){const error=friendlyError(e);setProofUpload({file,status:'error',error});setMessage(error);}
     finally{setBusy(false);}
   }
-  async function saveProof(){if(!draft || !proofFile || transactionId.trim().length<4)return;setBusy(true);setMessage('');
-    try{await registrationRequest(draft.id,draft.edit_token,'/payment-evidence','POST',{transaction_id:transactionId.trim(),proof_file_id:proofFile},INTERNAL_TEST);setPaymentRecorded(true);clearValidation('payment-save',true);setMessage('Evidence saved. Your payment is pending administrator verification; submit the registration to finish.');}
+  async function saveProof(){if(!draft || transactionId.trim().length<4 || (proofRequired&&!proofFile)){reportValidation({key:proofRequired?'payment-proof':'payment-transaction',message:proofRequired?'Upload your payment screenshot before saving evidence.':'Enter the payment or transaction ID.'});return;}setBusy(true);setMessage('');
+    try{await registrationRequest(draft.id,draft.edit_token,'/payment-evidence','POST',{transaction_id:transactionId.trim(),proof_file_id:proofFile||null},INTERNAL_TEST);setPaymentRecorded(true);clearValidation('payment-save',true);setMessage('Evidence saved. Your payment is pending administrator verification; submit the registration to finish.');}
     catch(e){setMessage(friendlyError(e));}finally{setBusy(false);}
   }
   async function submit(e:FormEvent){
@@ -364,10 +373,11 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
     const teamIssue=getTeamValidationIssue();
     if(teamIssue){setStep(0);reportValidation(teamIssue);return;}
     const answerIssue=answerRows.find(a=>!fieldValid(a.question,a.value));
-    if(answerIssue){setStep(1);reportValidation({key:validationKeyForAnswer(answerIssue),message:`${cleanLabel(answerIssue.question.question_label)}${answerIssue.member_order?` (Member ${answerIssue.member_order})`:''}: ${answerIssue.value===undefined||answerIssue.value===null||answerIssue.value===''?'This field is required.':'Please enter a valid answer.'}`});return;}
+    if(answerIssue){setStep(stepForQuestion(answerIssue.question));reportValidation({key:validationKeyForAnswer(answerIssue),message:`${cleanLabel(answerIssue.question.question_label)}${answerIssue.member_order?` (Member ${answerIssue.member_order})`:''}: ${answerIssue.value===undefined||answerIssue.value===null||answerIssue.value===''?'This field is required.':'Please enter a valid answer.'}`});return;}
     if(!paymentFree){
+      setStep(2);
       if(transactionId.trim().length<4){reportValidation({key:'payment-transaction',message:'Enter the payment or transaction ID (at least four characters).'});return;}
-      if(!proofFile){reportValidation({key:'payment-proof',message:'Upload your payment screenshot before submitting.'});return;}
+      if(proofRequired&&!proofFile){reportValidation({key:'payment-proof',message:'Upload your payment screenshot before submitting.'});return;}
       if(!paymentRecorded){reportValidation({key:'payment-save',message:'Save your transaction ID and screenshot before submitting.'});return;}
     }
     setBusy(true);setMessage('');setValidationIssue(null);
@@ -379,8 +389,12 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
           return fieldKey===row.question.field_key||questionId===String(row.question.id);
         }));
         const unmatchedField=check.errors.map(error=>error.split(':')[0]).find(fieldKey=>fieldKey&& !questions.some(question=>question.field_key===fieldKey));
-        if(failedRow){
-          setStep(1);
+        const paymentError=check.errors.some(error=>/payment|transaction|screenshot|proof/i.test(error));
+        if(paymentError&&!failedRow){
+          setStep(2);
+          setMessage(check.errors.join(' • '));
+        }else if(failedRow){
+          setStep(stepForQuestion(failedRow.question));
           reportValidation({
             key:validationKeyForAnswer(failedRow),
             message:`${cleanLabel(failedRow.question.question_label)}${failedRow.member_order?` (Member ${failedRow.member_order})`:''}: The registration service requires this answer. Review it and save your answers again.`,
@@ -439,10 +453,11 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
           <div className="miih-member-heading" data-invalid={validationIssue?.key==='team-members'||undefined}><h3>Team members</h3><span>{members.length} members</span>{validationIssue?.key==='team-members'&&<small className="miih-error" role="alert">{validationIssue.message}</small>}</div>
           {members.map((m,i)=><div className="miih-member-card" key={i}><div className="miih-member-title"><strong>{i===0?'Team Leader':`Member ${i+1}`}</strong>{i>=min&&<button type="button" onClick={()=>{setMembers(a=>a.filter((_,j)=>j!==i));setValidationIssue(null);}}>Remove</button>}</div><div className="miih-three-col">{(['full_name','email','mobile'] as const).map(k=>{const key=`member-${i}-${k}`;return <div key={k} className="miih-form-field" data-validation-key={key} data-invalid={validationIssue?.key===key||undefined}><label>{questionLabel(k,k==='full_name'?'Full name':k==='email'?'Email':'Mobile')} <span className="miih-required">*</span></label><input aria-invalid={validationIssue?.key===key} type={k==='email'?'email':k==='mobile'?'tel':'text'} value={m[k]} onChange={e=>setMember(i,k,e.target.value)} placeholder={k==='full_name'?'Full name':k==='email'?'name@example.com':'Mobile number'}/>{validationIssue?.key===key&&<small className="miih-error" role="alert">{validationIssue.message}</small>}</div>;})}</div></div>)}
           {duplicateEmails&&<p role="alert" className="miih-error">Each member must have a different email address.</p>}{duplicateMobiles&&<p role="alert" className="miih-error">Each team member must have a different mobile number.</p>}{members.length<max&&<button type="button" data-validation-key="team-members" className="miih-secondary-btn" onClick={()=>{setMembers(m=>m.length<max?[...m,emptyMember()]:m);clearValidation('team-members',members.length+1>=min);}}>+ Add Member {members.length+1} ({members.length<min?'required':'optional'})</button>}
+          {renderQuestionSections(teamDetails)}
           <div className="miih-modal-actions"><span className="miih-muted">* Required fields</span><button disabled={busy||!config.registration_enabled} type="button" className="button button-primary" onClick={saveTeam}>{busy?'Saving…':'Save & continue →'}</button></div>
         </div>}
         {step===1&&<div className="miih-reg-section"><h3>Registration questions</h3><p className="miih-muted">Questions and required fields are controlled by the hackathon administrator. Each member has their own personal details.</p>
-          {details.map((s:FormSection)=>{const visible=s.questions.filter(q=>!isPitchDependent(q)||team.investor_pitch_interest===true);if(!visible.length)return null;return <section className="miih-question-section" key={s.id}><h4>{s.title}</h4>{s.description&&<p>{s.description}</p>}{visible.map((q:Question)=>(q.answer_scope==='MEMBER'||q.answer_scope==='LEADER')?Array.from({length:q.answer_scope==='LEADER'?1:members.length},(_,i)=>{const key=`question-${fieldKey(q,i+1)}`;return <div key={`${q.id}-${i}`}><small className="miih-member-tag">{i===0?'Leader':`Member ${i+1}`}: {members[i]?.full_name||'Participant'}</small><QuestionField question={q} value={answers[fieldKey(q,i+1)]} onChange={v=>setAnswer(q,i+1,v)} onFile={f=>uploadAnswer(q,i+1,f)} busy={busy} uploadState={uploads[fieldKey(q,i+1)]} onRemove={()=>removeUpload(q,i+1)} validationKey={key} issue={validationIssue||undefined}/></div>;}):<QuestionField key={q.id} question={q} value={answers[fieldKey(q)]} onChange={v=>setAnswer(q,undefined,v)} onFile={f=>uploadAnswer(q,undefined,f)} busy={busy} uploadState={uploads[fieldKey(q)]} onRemove={()=>removeUpload(q)} validationKey={`question-${fieldKey(q)}`} issue={validationIssue||undefined}/>)}</section>;})}
+          {renderQuestionSections(questionDetails)}
           <div className="miih-modal-actions"><button type="button" className="miih-secondary-btn" onClick={()=>setStep(0)}>← Back to team</button><button type="button" className="button button-primary" disabled={busy||!config.registration_enabled} onClick={saveAnswers}>{busy?'Saving…':'Save & continue →'}</button></div>
         </div>}
         {step===2&&<form className="miih-reg-section" onSubmit={submit}>
@@ -471,12 +486,12 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
                     {validationIssue?.key==='payment-transaction'&&<small className="miih-error" role="alert">{validationIssue.message}</small>}
                   </div>
                   <div className="miih-form-field" data-validation-key="payment-proof" data-invalid={validationIssue?.key==='payment-proof'||undefined}>
-                    <label>Payment screenshot <span className="miih-required">*</span></label>
+                    <label>Payment screenshot {proofRequired&&<span className="miih-required">*</span>}</label>
                     <RegistrationUpload state={proofUpload} stored={Boolean(proofFile)} photo purpose="payment" disabled={busy||paymentRecorded} onSelect={f=>void uploadProof(f)} onRemove={()=>{setProofFile('');setProofUpload(undefined);setPaymentRecorded(false);setMessage('');}} />
                     {validationIssue?.key==='payment-proof'&&<small className="miih-error" role="alert">{validationIssue.message}</small>}
                   </div>
                 </div>
-                {!paymentRecorded&&<button type="button" data-validation-key="payment-save" data-invalid={validationIssue?.key==='payment-save'||undefined} className="miih-secondary-btn" disabled={!proofFile||transactionId.trim().length<4||busy} onClick={saveProof}>{busy?'Saving…':'Save transaction ID & screenshot'}</button>}
+                {!paymentRecorded&&<button type="button" data-validation-key="payment-save" data-invalid={validationIssue?.key==='payment-save'||undefined} className="miih-secondary-btn" disabled={transactionId.trim().length<4||busy||(proofRequired&&!proofFile)} onClick={saveProof}>{busy?'Saving…':'Save transaction ID & screenshot'}</button>}
                 {paymentRecorded&&<p role="status" className="miih-uploaded">✓ Payment evidence saved — Pending Verification. You can now submit your registration.</p>}
               </section>}
             </>}
