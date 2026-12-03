@@ -76,11 +76,11 @@ TEAM_COLUMNS = [
     'domain_name','status','members','investor_pitch_interest',
     'created_at','submitted_at',
     'leader_name','leader_email','leader_mobile',
-    'all_member_names','all_member_emails','all_member_phones','member_details_json',
+    'all_member_names','all_member_emails','all_member_phones','referral_code','member_details_json',
 ]
 MEMBER_COLUMNS = [
     'team_id','registration_code','team_name','edition_code','domain_name','status',
-    'member_order','role','full_name','email','mobile','photo_filename','photo_file_id',
+    'member_order','role','full_name','email','mobile','referral_code','photo_filename','photo_file_id',
     'member_id','created_at','submitted_at',
 ]
 ANSWER_COLUMNS = [
@@ -148,7 +148,44 @@ async def fetch_team_details(db, teams: list[dict], *, payments: bool):
     return members, answers, consents, evidence
 
 
-def assemble_teams(teams: list[dict], members: list[dict]) -> list[dict]:
+def _referral_values(answers: list[dict]):
+    team_values: dict[str, str] = {}
+    member_values: dict[tuple[str, str], str] = {}
+    for answer in answers:
+        label = re.sub(r'\s+', ' ', str(answer.get('question_label') or '')).strip()
+        field_key = str(answer.get('field_key') or '')
+        if (label.rstrip('?').strip().casefold() != 'have any referral code'
+                and not re.fullmatch(r'have_any_referral_code(?:_\d+)?', field_key)):
+            continue
+        registration_id = _id(answer)
+        scope = str(answer.get('answer_scope') or '').upper()
+        value = readable_answer(answer.get('answer_json'))
+        if scope == 'TEAM' and answer.get('team_member_id') is None:
+            team_values[registration_id] = value
+        elif scope in ('MEMBER', 'LEADER') and answer.get('team_member_id') is not None:
+            member_values[(registration_id, str(answer['team_member_id']))] = value
+    return team_values, member_values
+
+
+def assemble_member_referral_codes(members: list[dict], answers: list[dict]) -> list[dict]:
+    """Attach the saved team answer to each member, or their own saved answer."""
+    team_values, member_values = _referral_values(answers)
+    result = []
+    for member in members:
+        row = dict(member)
+        registration_id = _id(member)
+        if registration_id in team_values:
+            row['referral_code'] = team_values[registration_id]
+        else:
+            row['referral_code'] = member_values.get(
+                (registration_id, str(member.get('member_id') or '')), '')
+        result.append(row)
+    return result
+
+
+def assemble_teams(teams: list[dict], members: list[dict],
+                   answers: list[dict] | None = None) -> list[dict]:
+    team_referrals, member_referrals = _referral_values(answers or [])
     by_registration: dict[str, list[dict]] = {}
     for member in members:
         by_registration.setdefault(_id(member), []).append(member)
@@ -160,6 +197,15 @@ def assemble_teams(teams: list[dict], members: list[dict]) -> list[dict]:
         row['all_member_names'] = '\n'.join(str(p.get('full_name') or '') for p in people)
         row['all_member_emails'] = '\n'.join(str(p.get('email') or '') for p in people)
         row['all_member_phones'] = '\n'.join(str(p.get('mobile') or '') for p in people)
+        registration_id = str(team['registration_id']) if team.get('registration_id') else ''
+        if registration_id in team_referrals:
+            row['referral_code'] = team_referrals[registration_id]
+        else:
+            member_codes = [
+                member_referrals.get((registration_id, str(person.get('member_id') or '')), '')
+                for person in people
+            ]
+            row['referral_code'] = '\n'.join(member_codes) if any(member_codes) else ''
         row['member_details_json'] = json.dumps([
             {k: str(p[k]) if p.get(k) is not None else None
              for k in ('member_order','role','full_name','email','mobile','photo_filename','photo_file_id')}
@@ -246,7 +292,7 @@ def _write_sheet(wb: Workbook, name: str, columns: list[str], rows: list[dict], 
     for col, key in enumerate(columns,1):
         sample = [str(safe_cell(r.get(key))) for r in rows[:250]]
         longest_line = max([len(key)] + [max((len(line) for line in value.split('\n')),default=0) for value in sample])
-        preferred = 42 if key in ('all_member_names','all_member_emails','all_member_phones','member_details_json') else 34
+        preferred = 42 if key in ('all_member_names','all_member_emails','all_member_phones','referral_code','member_details_json') else 34
         ws.column_dimensions[get_column_letter(col)].width = min(preferred,max(16,longest_line+3))
     for row_no in range(2,ws.max_row+1):
         estimated_lines=1
