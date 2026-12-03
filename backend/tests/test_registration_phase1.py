@@ -2,6 +2,7 @@
 import hashlib
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -27,6 +28,122 @@ def test_team_member_mobile_duplicate_detects_indian_country_prefix():
     ]
     with pytest.raises(HTTPException,match='mobile numbers must be unique'):
         validate_unique_member_contacts(members)
+
+def test_payment_evidence_proof_is_optional_in_request_model():
+    from src.models.registration_requests import PaymentEvidence
+    evidence=PaymentEvidence(transaction_id='pay_test_123')
+    assert evidence.proof_file_id is None
+
+@pytest.mark.asyncio
+async def test_payment_evidence_saves_team_size_fee_and_registration_associations(monkeypatch):
+    registration={
+        'edition_id':'edition-id',
+        'payment_setting_id':'payment-setting-id',
+        'edition_code':'MIIH_UPCOMING',
+        'form_version_id':'form-version-id',
+    }
+    payment={
+        'id':'payment-setting-id',
+        'payment_required':True,
+        'proof_required':True,
+        'fee_amount':5000,
+        'currency':'INR',
+        'razorpay_payment_url':'https://rzp.io/rzp/default',
+        'team_size_pricing':[
+            {'min_members':1,'fee_amount':1000,'razorpay_payment_url':'https://rzp.io/rzp/one'},
+            {'min_members':3,'fee_amount':3000,'razorpay_payment_url':'https://rzp.io/rzp/three'},
+        ],
+    }
+    proof_id=uuid4()
+    monkeypatch.setattr(registration_service,'authorized_draft',AsyncMock(return_value=registration))
+    monkeypatch.setattr(registration_service,'scalar',AsyncMock(return_value=3))
+    monkeypatch.setattr(registration_service,'one',AsyncMock(side_effect=[
+        payment,
+        {'id':proof_id},
+        None,
+        None,
+    ]))
+    db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())
+    payload=SimpleNamespace(transaction_id='pay_test_1234',proof_file_id=proof_id)
+
+    result=await registration_service.record_payment(db,'registration-id','token',payload)
+
+    assert result['status']=='PENDING'
+    insert_params=db.execute.call_args_list[0].args[1]
+    assert insert_params['rid']=='registration-id'
+    assert insert_params['config']=='payment-setting-id'
+    assert insert_params['txn']=='pay_test_1234'
+    assert insert_params['file']==proof_id
+    assert insert_params['fee']==3000
+    db.commit.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_payment_evidence_rejects_missing_or_foreign_proof(monkeypatch):
+    registration={
+        'edition_id':'edition-id',
+        'payment_setting_id':'payment-setting-id',
+        'edition_code':'MIIH_UPCOMING',
+        'form_version_id':'form-version-id',
+    }
+    payment={
+        'id':'payment-setting-id',
+        'payment_required':True,
+        'proof_required':True,
+        'fee_amount':3000,
+        'currency':'INR',
+        'razorpay_payment_url':'https://rzp.io/rzp/default',
+        'team_size_pricing':[],
+    }
+    monkeypatch.setattr(registration_service,'authorized_draft',AsyncMock(return_value=registration))
+    monkeypatch.setattr(registration_service,'scalar',AsyncMock(return_value=3))
+    db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())
+
+    monkeypatch.setattr(registration_service,'one',AsyncMock(return_value=payment))
+    with pytest.raises(HTTPException,match='screenshot is required'):
+        await registration_service.record_payment(
+            db,'registration-id','token',
+            SimpleNamespace(transaction_id='pay_test_1234',proof_file_id=None),
+        )
+
+    monkeypatch.setattr(registration_service,'one',AsyncMock(side_effect=[payment,None]))
+    with pytest.raises(HTTPException,match='must belong to this registration'):
+        await registration_service.record_payment(
+            db,'registration-id','token',
+            SimpleNamespace(transaction_id='pay_test_1234',proof_file_id=uuid4()),
+        )
+    db.execute.assert_not_awaited()
+    db.commit.assert_not_awaited()
+
+@pytest.mark.asyncio
+async def test_team_referral_answer_saves_against_existing_question_and_registration(monkeypatch):
+    registration_id='registration-id'
+    question_id=uuid4()
+    registration={'id':registration_id,'form_version_id':'form-version-id','investor_pitch_interest':False}
+    question={
+        'id':question_id,
+        'field_key':'have_any_referral_code_2',
+        'input_type':'TEXT',
+        'answer_scope':'TEAM',
+        'validation_rules':{},
+        'visibility_rules':{},
+        'legacy_question_number':None,
+    }
+    monkeypatch.setattr(registration_service,'authorized_draft',AsyncMock(return_value=registration))
+    monkeypatch.setattr(registration_service.RegistrationRepository,'questions',AsyncMock(return_value=[question]))
+    monkeypatch.setattr(registration_service.RegistrationRepository,'members',AsyncMock(return_value=[
+        {'id':'leader-id','member_order':1,'role':'LEADER'},
+    ]))
+    db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())
+    answer=SimpleNamespace(question_id=question_id,member_order=None,clear=False,file_id=None,value='MIH-REF-01')
+
+    result=await registration_service.save_answers(db,registration_id,'token',SimpleNamespace(answers=[answer]))
+
+    assert result=={'saved':1}
+    insert_params=db.execute.call_args_list[0].args[1]
+    assert insert_params['rid']==registration_id
+    assert str(insert_params['qid'])==str(question_id)
+    assert insert_params['value']=='"MIH-REF-01"'
+    db.commit.assert_awaited_once()
 
 @pytest.mark.asyncio
 async def test_validation_ignores_questions_removed_from_latest_published_form(monkeypatch):

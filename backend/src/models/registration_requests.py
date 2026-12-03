@@ -54,7 +54,7 @@ class AnswersUpdate(Locked):
 
 class PaymentEvidence(Locked):
     transaction_id:str=Field(min_length=4,max_length=150)
-    proof_file_id:UUID
+    proof_file_id:UUID|None=None
 
 class SubmissionView(Locked):
     errors:list[str]

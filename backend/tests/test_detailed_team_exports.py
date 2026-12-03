@@ -45,12 +45,13 @@ class DummyDb:
     async def commit(self):self.committed=True
 
 
-def patch_db(monkeypatch):
+def patch_db(monkeypatch, answer_rows=None):
     calls=[]
+    answer_rows=ANSWERS if answer_rows is None else answer_rows
     async def dataset_query(db,sql,params):
         calls.append(sql)
         if 'FROM public.team_members m\n    JOIN public.team_registrations' in sql:return PEOPLE
-        if 'FROM public.form_answers a' in sql:return ANSWERS
+        if 'FROM public.form_answers a' in sql:return answer_rows
         if 'FROM public.payment_submissions p' in sql:return PAYMENTS
         if 'FROM public.participant_consents c' in sql:return []
         return [TEAM]
@@ -58,6 +59,42 @@ def patch_db(monkeypatch):
     monkeypatch.setattr(detail,'many',dataset_query)
     monkeypatch.setattr(service,'one',AsyncMock(return_value={'id':'export-history'}))
     return calls
+
+
+def referral_answer(member, value, *, registration_id=RID):
+    return {
+        'registration_id':registration_id,
+        'team_member_id':member['member_id'],
+        'member_order':member['member_order'],
+        'field_key':'have_any_referral_code_2',
+        'question_label':'Have Any Referral Code ?',
+        'answer_scope':'MEMBER',
+        'answer_json':f'"{value}"',
+    }
+
+
+def test_member_referral_codes_keep_order_and_leave_missing_members_blank():
+    all_answers=[referral_answer(member,f'REF00{member["member_order"]}')
+                 for member in PEOPLE]
+    all_teams=detail.assemble_teams([TEAM],PEOPLE,all_answers)
+    assert all_teams[0]['referral_code']=='REF001\nREF002\nREF003\nREF004'
+    assert [row['referral_code'] for row in
+            detail.assemble_member_referral_codes(PEOPLE,all_answers)] == [
+                'REF001','REF002','REF003','REF004']
+
+    partial_answers=[referral_answer(PEOPLE[0],'REF001'),
+                     referral_answer(PEOPLE[2],'REF003')]
+    partial_team=detail.assemble_teams([TEAM],PEOPLE,partial_answers)
+    assert partial_team[0]['referral_code']=='REF001\n\nREF003\n'
+    assert [row['referral_code'] for row in
+            detail.assemble_member_referral_codes(PEOPLE,partial_answers)] == [
+                'REF001','','REF003','']
+
+    no_answers=detail.assemble_teams([TEAM],PEOPLE,[])
+    assert no_answers[0]['referral_code']==''
+    assert all(not row['referral_code'] for row in
+               detail.assemble_member_referral_codes(PEOPLE,[]))
+
 
 @pytest.mark.asyncio
 async def test_team_xlsx_has_all_member_details_answers_and_superadmin_payments(monkeypatch):
@@ -82,6 +119,60 @@ async def test_team_xlsx_has_all_member_details_answers_and_superadmin_payments(
     assert wb['Payment Evidence'].max_row==2
     assert count==1
     assert name.endswith('.xlsx')
+
+
+@pytest.mark.asyncio
+async def test_team_referral_code_uses_saved_team_answer_and_preserves_xlsx_style(monkeypatch):
+    answer={
+        'registration_id':RID,'team_member_id':None,'member_order':None,
+        'field_key':'have_any_referral_code_2',
+        'question_label':'Have Any Referral Code ?','answer_scope':'TEAM',
+        'answer_json':'"TEAM-REF-2027"','uploaded_file_id':None,
+    }
+    patch_db(monkeypatch,[*ANSWERS,answer])
+    raw,*_=await service.download_direct(DummyDb(),{'role':'SUPER_ADMIN','id':RID},
+        ExportRequest(dataset='TEAMS',file_format='XLSX',
+                      columns=['team_name','referral_code']))
+    wb=load_workbook(BytesIO(raw))
+    summary=wb['Teams']
+    headers=[cell.value for cell in summary[1]]
+    assert headers==['Team Name','Referral Code']
+    assert summary['B2'].value=='TEAM-REF-2027'
+    assert summary['A1'].fill.fgColor.rgb==summary['B1'].fill.fgColor.rgb
+    assert summary['A1'].font.color.rgb==summary['B1'].font.color.rgb
+    assert summary['A1'].font.bold==summary['B1'].font.bold
+    assert summary['A1'].alignment.horizontal==summary['B1'].alignment.horizontal
+    assert summary['A1'].alignment.vertical==summary['B1'].alignment.vertical
+    assert summary['A1'].alignment.wrap_text==summary['B1'].alignment.wrap_text
+    assert summary['B2'].alignment.wrap_text is True
+    assert summary.freeze_panes=='A2'
+    assert summary.auto_filter.ref=='A1:B2'
+
+    member_sheet=wb['Members']
+    member_headers=[cell.value for cell in member_sheet[1]]
+    referral_column=member_headers.index('Referral Code')+1
+    assert [member_sheet.cell(row,referral_column).value for row in range(2,6)] == [
+        'TEAM-REF-2027']*4
+    assert member_sheet.cell(2,referral_column).alignment.wrap_text is True
+
+
+@pytest.mark.asyncio
+async def test_members_export_repeats_team_referral_code_for_each_member(monkeypatch):
+    answer={
+        'registration_id':RID,'team_member_id':None,'member_order':None,
+        'field_key':'have_any_referral_code_2',
+        'question_label':'Have Any Referral Code ?','answer_scope':'TEAM',
+        'answer_json':'"TEAM-REF-2027"','uploaded_file_id':None,
+    }
+    patch_db(monkeypatch,[*ANSWERS,answer])
+    raw,*_=await service.download_direct(DummyDb(),{'role':'SUPER_ADMIN','id':RID},
+        ExportRequest(dataset='MEMBERS',file_format='XLSX',
+                      columns=['full_name','referral_code']))
+    wb=load_workbook(BytesIO(raw))
+    ws=wb['Members']
+    assert [cell.value for cell in ws[1]]==['Full Name','Referral Code']
+    assert [ws.cell(row,2).value for row in range(2,6)]==['TEAM-REF-2027']*4
+
 
 @pytest.mark.asyncio
 async def test_team_csv_contains_all_member_email_columns_and_answer_columns(monkeypatch):

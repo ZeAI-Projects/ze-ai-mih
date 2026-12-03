@@ -98,7 +98,7 @@ DATASETS={
 }
 DEFAULT_COLS={
  'TEAMS':team_details.TEAM_COLUMNS,
- 'MEMBERS':['team_id','registration_code','team_name','member_order','role','full_name','email','mobile','photo_filename','photo_file_id','domain_name','status','created_at','submitted_at'],
+ 'MEMBERS':['team_id','registration_code','team_name','member_order','role','full_name','email','mobile','referral_code','photo_filename','photo_file_id','domain_name','status','created_at','submitted_at'],
  'PAYMENTS':['team_id','registration_code','team_name','transaction_id','claimed_amount','currency','status','proof_filename','proof_file_id','submitted_at','verified_at','rejection_reason'],
  'STATISTICS':['domain_name','registered_teams','registered_participants','edition_code'],
  'EDITION_HISTORY':['edition_code','title','year','status','starts_at','ends_at','location','registered_teams'],
@@ -154,6 +154,7 @@ async def run_export(db,admin,payload):
     if len(records)>10000:raise HTTPException(422,'Export exceeds 10,000 rows. Narrow the filters.')
     all_columns=set(records[0]) if records else set(DEFAULT_COLS[payload.dataset])
     if payload.dataset=='TEAMS':all_columns.update(team_details.TEAM_COLUMNS)
+    elif payload.dataset=='MEMBERS':all_columns.add('referral_code')
     columns=payload.columns or DEFAULT_COLS[payload.dataset]
     if len(set(columns))!=len(columns) or any(col not in all_columns for col in columns):
         raise HTTPException(422,'Requested column is not available')
@@ -161,7 +162,8 @@ async def run_export(db,admin,payload):
     if payload.dataset == 'TEAMS':
         members, answers, consents, evidence = await team_details.fetch_team_details(
             db, records, payments=admin['role']=='SUPER_ADMIN')
-        expanded = team_details.assemble_teams(records,members)
+        members = team_details.assemble_member_referral_codes(members,answers)
+        expanded = team_details.assemble_teams(records,members,answers)
         answers = team_details.assemble_answers(answers)
         if payload.file_format=='JSON':
             raw=team_details.render_team_json(expanded,members,answers,consents,evidence,super_admin=admin['role']=='SUPER_ADMIN')
@@ -175,6 +177,7 @@ async def run_export(db,admin,payload):
         identifiers=list(dict.fromkeys(r['registration_id'] for r in records if r.get('registration_id')))
         _, raw_answers, consents, _ = await team_details.fetch_team_details(
             db,[{'registration_id':i} for i in identifiers],payments=False)
+        records=team_details.assemble_member_referral_codes(records,raw_answers)
         answer_rows=team_details.assemble_answers(raw_answers)
         if payload.file_format=='XLSX':
             raw=team_details.render_members_workbook(records,answer_rows,consents,columns,safe_cell)
@@ -231,13 +234,15 @@ async def download_direct(db, admin, payload):
         raise HTTPException(422, 'Export exceeds 10,000 rows. Narrow your filters.')
     allowed = set(records[0]) if records else set(DEFAULT_COLS[payload.dataset])
     if payload.dataset=='TEAMS':allowed.update(team_details.TEAM_COLUMNS)
+    elif payload.dataset=='MEMBERS':allowed.add('referral_code')
     columns = payload.columns or DEFAULT_COLS[payload.dataset]
     if not columns or len(set(columns)) != len(columns) or any(c not in allowed for c in columns):
         raise HTTPException(422, 'Requested columns are not available')
     if payload.dataset=='TEAMS':
         members, answers, consents, evidence = await team_details.fetch_team_details(
             db,records,payments=admin['role']=='SUPER_ADMIN')
-        expanded=team_details.assemble_teams(records,members)
+        members=team_details.assemble_member_referral_codes(members,answers)
+        expanded=team_details.assemble_teams(records,members,answers)
         answers=team_details.assemble_answers(answers)
         if payload.file_format=='JSON':
             raw=team_details.render_team_json(expanded,members,answers,consents,evidence,super_admin=admin['role']=='SUPER_ADMIN')
@@ -251,6 +256,7 @@ async def download_direct(db, admin, payload):
         identifiers=list(dict.fromkeys(r['registration_id'] for r in records if r.get('registration_id')))
         _,raw_answers,consents,_=await team_details.fetch_team_details(
             db,[{'registration_id':i} for i in identifiers],payments=False)
+        records=team_details.assemble_member_referral_codes(records,raw_answers)
         answer_rows=team_details.assemble_answers(raw_answers)
         if payload.file_format=='XLSX':
             raw=team_details.render_members_workbook(records,answer_rows,consents,columns,safe_cell)

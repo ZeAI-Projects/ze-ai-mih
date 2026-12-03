@@ -57,6 +57,8 @@ async def _load_config(code:str,db:AsyncSession):
               WHERE section_id=:s AND is_active
                 AND lower(regexp_replace(trim(question_label), '[[:space:]]+', ' ', 'g'))
                     <> 'will you be travelling to chennai for the final arena?'
+                AND field_key NOT IN ('payment_transaction_id','payment_proof')
+                AND field_key <> 'have_any_referral_code'
               ORDER BY display_order''',{'s':s['id']})
             for q in qs:
                 q['options']=await many(db,'''SELECT option_value,option_label FROM public.form_question_options
@@ -89,6 +91,7 @@ async def _load_config(code:str,db:AsyncSession):
          'fee_amount':payment['fee_amount'] if payment else None,
          'currency':payment['currency'] if payment else 'INR',
          'payment_required':payment['payment_required'] if payment else True,
+         'proof_required':payment['proof_required'] if payment else True,
          'team_size_pricing':team_size_pricing}
     now=datetime.now(timezone.utc)
     within_window=((edition['registration_opens_at'] is None or now>=edition['registration_opens_at'])

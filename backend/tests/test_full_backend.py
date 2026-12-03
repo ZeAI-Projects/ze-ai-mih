@@ -149,12 +149,14 @@ def test_payment_evidence_rejects_frontend_claimed_amount_and_url():
 
 @pytest.mark.asyncio
 async def test_payment_evidence_amount_uses_database_team_count_and_matching_rule(monkeypatch):
-    registration={'edition_id':'edition','payment_setting_id':'payment','form_version_id':'form'}
+    registration={'edition_id':'edition','payment_setting_id':'payment','form_version_id':'form',
+                  'edition_code':'MIIH_UPCOMING'}
     payment={'id':'payment','team_size_pricing':[
         {'min_members':1,'max_members':2,'fee_amount':1000,'razorpay_payment_url':'https://rzp.io/rzp/one'},
         {'min_members':3,'max_members':4,'fee_amount':3000,'razorpay_payment_url':'https://rzp.io/rzp/three'},
         {'min_members':5,'max_members':None,'fee_amount':5000,'razorpay_payment_url':'https://rzp.io/rzp/five'},
-    ],'fee_amount':5000,'razorpay_payment_url':'https://rzp.io/rzp/five','currency':'INR'}
+    ],'fee_amount':5000,'razorpay_payment_url':'https://rzp.io/rzp/five','currency':'INR',
+        'payment_required':True,'proof_required':True}
     proof_id=uuid4()
     async def fake_one(db,query,params):
         statement=str(query)
@@ -179,7 +181,9 @@ async def test_payment_evidence_rejects_team_size_below_first_threshold(monkeypa
     async def fake_one(db,query,params):
         return payment if 'FROM public.payment_settings' in str(query) else None
     monkeypatch.setattr(registration_service,'authorized_draft',AsyncMock(return_value={
-        'edition_id':'edition','payment_setting_id':'payment','form_version_id':'form'}))
+        'edition_id':'edition','payment_setting_id':'payment','form_version_id':'form',
+        'edition_code':'MIIH_UPCOMING'}))
+    payment.update({'payment_required':True,'proof_required':True})
     monkeypatch.setattr(registration_service,'one',fake_one)
     monkeypatch.setattr(registration_service,'scalar',AsyncMock(return_value=2))
     db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())

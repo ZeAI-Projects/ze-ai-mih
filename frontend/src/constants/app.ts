@@ -6,7 +6,7 @@ export const SITE = {
   ORGANISER: 'ZeAI Soft',
   OFFICIAL_URL: 'https://zeaisoft.com/',
   ABOUT_URL: 'https://zeaisoft.com/about.php',
-  EMAIL: 'miih@zeaisoft.com',
+  EMAIL: 'mih@zeaisoft.com',
   PHONE: '+918925803067',
   PHONE_DISPLAY: '+91-892-580-3067',
   ADDRESS:
