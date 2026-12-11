@@ -12,10 +12,11 @@ class AdminService:
 
     async def approved_admin(self, auth_user_id: UUID) -> AdminUser:
         admin = await self.repository.by_auth_user_id(auth_user_id)
-        if admin is None or admin.approval_status != 'APPROVED':
+        if (admin is None or admin.approval_status != 'APPROVED'
+                or admin.account_status != 'ACTIVE'):
             # Do not expose whether the email has an admin application.
-            raise HTTPException(status_code=403, detail='Admin access not approved')
-        if admin.role not in {'SUPER_ADMIN', 'ADMIN'}:
+            raise HTTPException(status_code=403, detail='Admin access not approved and active')
+        if admin.role not in {'HR_MANAGER', 'SUPER_ADMIN', 'ADMIN'}:
             raise HTTPException(status_code=403, detail='Admin role not recognized')
         return admin
 

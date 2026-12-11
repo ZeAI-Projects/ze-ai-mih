@@ -10,7 +10,7 @@ from src.controllers import registration_controller as service
 from src.service.storage_service import upload,PRIVATE
 from src.repository.query_utils import one
 from src.repository.registration_repository import RegistrationRepository
-from src.service.access_service import require_super
+from src.service.access_service import require_manager
 from src.utils.supabase_auth import get_verified_identity
 from fastapi.security import HTTPAuthorizationCredentials
 
@@ -24,11 +24,12 @@ async def _protect_test_edition(db,request:Request,edition_code:str):
     if scheme.lower()!='bearer' or not token:
         raise HTTPException(401,'Super Admin sign-in required for test registration')
     identity=await get_verified_identity(HTTPAuthorizationCredentials(scheme='Bearer',credentials=token))
-    admin=await one(db,'''SELECT role,approval_status FROM public.admin_users
+    admin=await one(db,'''SELECT role,approval_status,account_status FROM public.admin_users
       WHERE auth_user_id=:uid''',{'uid':identity.user_id})
-    if not admin or admin['approval_status']!='APPROVED':
-        raise HTTPException(403,'Approved Super Admin required')
-    require_super(admin)
+    if (not admin or admin['approval_status']!='APPROVED'
+            or admin['account_status']!='ACTIVE'):
+        raise HTTPException(403,'Approved active administrator required')
+    require_manager(admin)
 
 async def _protect_test_registration(db,request:Request,rid:UUID):
     edition=await one(db,'''SELECT e.edition_code FROM public.team_registrations r

@@ -49,3 +49,46 @@ async def get_verified_identity(
         )
     except (ValueError, KeyError, TypeError) as exc:
         raise HTTPException(status_code=503, detail='Malformed authentication response') from exc
+
+
+async def delete_auth_user(user_id: UUID) -> None:
+    settings = get_settings()
+    key = settings.auth_admin_server_key
+    if not key:
+        raise HTTPException(
+            status_code=503,
+            detail='Authentication administration is temporarily unavailable',
+        )
+
+    headers = {
+        'Authorization': f'Bearer {key}',
+        'apikey': key,
+    }
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            response = await client.delete(
+                f'{str(settings.supabase_url).rstrip("/")}/auth/v1/admin/users/{user_id}',
+                headers=headers,
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail='Authentication administration is temporarily unavailable',
+        ) from exc
+
+    if response.status_code in {200, 204, 404}:
+        return
+    if response.status_code in {401, 403}:
+        raise HTTPException(
+            status_code=503,
+            detail='Authentication administration is temporarily unavailable',
+        )
+    if response.status_code == 429 or response.status_code >= 500:
+        raise HTTPException(
+            status_code=503,
+            detail='Authentication administration is temporarily unavailable',
+        )
+    raise HTTPException(
+        status_code=502,
+        detail='Authentication administration rejected the deletion',
+    )

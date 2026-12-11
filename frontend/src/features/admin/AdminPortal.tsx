@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode, type FormEvent } from 'react';
 import { NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { get, getSession, post, setSession, type AdminProfile, type Session } from '@/lib/miihApi';
+import { ApiError, get, getSession, post, setSession, type AdminProfile, type Session } from '@/lib/miihApi';
 import { Icon } from '@/components/ui/Icon';
 import lightIndiaMark from '@/assets/images/made-in-india-mark-light.png';
 import darkIndiaMark from '@/assets/images/made-in-india-mark-dark.png';
@@ -10,7 +10,7 @@ import './styles/admin.css';
 import { AdminDialogHost } from './AdminDialogs';
 import type { Theme } from '@/hooks/use_theme';
 
-export type AdminContextValue = { profile:AdminProfile;permissions:Set<string>;superAdmin:boolean;can:(permission:string)=>boolean;logout:()=>void;notify:(message:string)=>void;updateProfile:(name:string)=>void };
+export type AdminContextValue = { profile:AdminProfile;permissions:Set<string>;superAdmin:boolean;adminManager:boolean;can:(permission:string)=>boolean;logout:()=>void;notify:(message:string)=>void;updateProfile:(name:string)=>void };
 const Context=createContext<AdminContextValue|null>(null);
 export function useAdmin(){const ctx=useContext(Context);if(!ctx)throw new Error('Missing AdminContext');return ctx;}
 function AdminZeaiMark(){
@@ -171,7 +171,16 @@ export function AdminPortal(){
   },[authState]);
 
   useEffect(()=>{if(!notice)return;const timer=window.setTimeout(()=>setNotice(''),4500);return()=>window.clearTimeout(timer);},[notice]);
-  const ctx=useMemo<AdminContextValue|null>(()=> profile?({profile,permissions,superAdmin:profile.role==='SUPER_ADMIN',can:(perm:string)=>profile.role==='SUPER_ADMIN'||perm==='ANY'||permissions.has(perm),logout,notify:setNotice,updateProfile:(name:string)=>setProfile(current=>current?{...current,full_name:name}:current)}):null,[profile,permissions]);
+  const ctx=useMemo<AdminContextValue|null>(()=> profile?({
+    profile,
+    permissions,
+    superAdmin:profile.role==='SUPER_ADMIN',
+    adminManager:profile.role==='HR_MANAGER'||profile.role==='SUPER_ADMIN',
+    can:(perm:string)=>profile.role==='HR_MANAGER'||profile.role==='SUPER_ADMIN'||perm==='ANY'||permissions.has(perm),
+    logout,
+    notify:setNotice,
+    updateProfile:(name:string)=>setProfile(current=>current?{...current,full_name:name}:current),
+  }):null,[profile,permissions]);
   if(authState==='loading')return <div className="miih-admin miih-admin-loading" data-admin-theme={adminTheme}>Loading secure admin workspace…</div>;
   if(authState==='guest'||authState==='pending'||!ctx)return <AdminAuth pending={authState==='pending'} onAuthenticated={bootstrap} theme={adminTheme}/>;
   const approvedProfile = ctx.profile;
@@ -185,7 +194,7 @@ export function AdminPortal(){
       </nav>
       <div className="miih-sidebar-bottom">
         <div className="miih-sidebar-avatar" aria-hidden="true">{approvedProfile.full_name.slice(0,1).toUpperCase()}</div>
-        <div className="miih-sidebar-account-details"><b title={approvedProfile.full_name}>{approvedProfile.full_name}</b><small>{approvedProfile.role==='SUPER_ADMIN'?'Super Admin':'Admin'}</small></div>
+        <div className="miih-sidebar-account-details"><b title={approvedProfile.full_name}>{approvedProfile.full_name}</b><small>{approvedProfile.role==='HR_MANAGER'?'HR Manager':approvedProfile.role==='SUPER_ADMIN'?'Super Admin':'Admin'}</small></div>
         <button type="button" onClick={logout} aria-label="Sign out" title="Sign out">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 5H5v14h5m5-4 4-3-4-3m4 3H9" /></svg>
         </button>
@@ -204,6 +213,7 @@ export function AdminPortal(){
 function AdminAuth({pending,onAuthenticated,theme}:{pending:boolean;onAuthenticated:()=>Promise<void>;theme:Theme}){
   const [mode,setMode]=useState<'login'|'signup'|'apply'|'pending'>(pending?'pending':'login');
   const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [name,setName]=useState('');const [error,setError]=useState('');const [info,setInfo]=useState('');const [busy,setBusy]=useState(false);
+  const [passwordVisible,setPasswordVisible]=useState(false);
   useEffect(()=>{if(!pending)return;let active=true;void get<unknown>('/admin/application-status',true).then(value=>{if(!active)return;const result=unwrap<{approval_status:string}>(value);setMode(result.approval_status==='NOT_APPLIED'?'apply':'pending');setInfo(result.approval_status==='NOT_APPLIED'?'Enter your name and submit to appear in the Super Admin approval list.':`Application status: ${result.approval_status}.`);}).catch(error=>{if(active)setError(error instanceof Error?error.message:'Unable to load application status');});return()=>{active=false;};},[pending]);
   async function action(e:FormEvent){e.preventDefault();setBusy(true);setError('');setInfo('');
     try{
@@ -211,11 +221,17 @@ function AdminAuth({pending,onAuthenticated,theme}:{pending:boolean;onAuthentica
       else if(mode==='login'){const s=await post<Session>('/auth/login',{email,password});if(!s.access_token)throw new Error('Email not confirmed or session unavailable.');setSession(s);try{await onAuthenticated();}catch{/* pending profile handled by application status */}try{const status=unwrap<{approval_status:string}>(await get<unknown>('/admin/application-status',true));setMode(status.approval_status==='NOT_APPLIED'?'apply':'pending');if(status.approval_status!=='NOT_APPLIED')setInfo(`Application status: ${status.approval_status}.`);}catch{setMode('apply');}}
       else if(mode==='apply'){await post('/admin/apply',{full_name:name},true);setMode('pending');setInfo('Application submitted to Super Admin for approval.');}
       else {const result=unwrap<{approval_status:string}>(await get<unknown>('/admin/application-status',true));if(result.approval_status==='APPROVED')await onAuthenticated();else if(result.approval_status==='NOT_APPLIED')setMode('apply');else setInfo(`Application status: ${result.approval_status}.`);}
-    }catch(e){setError(e instanceof Error?e.message:'Request failed');}finally{setBusy(false);}
+    }catch(e){
+      if(mode==='login'&&e instanceof ApiError&&e.status===400&&e.message==='Authentication request rejected'){
+        setError('Invalid email or password.');
+      }else{
+        setError(e instanceof Error?e.message:'Request failed');
+      }
+    }finally{setBusy(false);}
   }
   return <div className="miih-admin miih-auth-screen" data-admin-theme={theme}><div className="miih-auth-intro"><div className="miih-auth-symbol">#</div><p>ZEAI SOFT / MADE IN INDIA</p><h1>Manage every detail.<br/><em>Protect every entry.</em></h1><span>Secure hackathon administration, editable content, team registrations and permission-based workflows.</span></div>
     <form className="miih-auth-card" onSubmit={action}><p className="miih-kicker">ADMIN PORTAL</p><h2>{mode==='login'?'Administrator sign in':mode==='signup'?'Request admin access':mode==='apply'?'Complete access request':'Waiting for approval'}</h2><p>{mode==='login'?'Sign in to manage the hackathon. New staff can request access for Super Admin approval.':mode==='signup'?'Create an account to request access. You cannot enter the dashboard until a Super Admin approves you.':'Your request is subject to Super Admin approval.'}</p>
-      {(mode==='login'||mode==='signup')&&<><label>Email address<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@zeaisoft.com"/></label><label>Password<input required minLength={8} type="password" autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)}/></label></>}
+      {(mode==='login'||mode==='signup')&&<><label>Email address<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@zeaisoft.com"/></label><label>Password<div className="miih-auth-password"><input required minLength={8} type={passwordVisible?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)}/><button type="button" aria-label={`${passwordVisible?'Hide':'Show'} password`} aria-pressed={passwordVisible} onClick={()=>setPasswordVisible(v=>!v)}><Icon name={passwordVisible?'eyeOff':'eye'}/></button></div>{mode==='login'&&<a className="miih-auth-forgot" href="/admin/forgot-password">Forgot password?</a>}</label></>}
       {mode==='apply'&&<label>Full name<input required minLength={2} value={name} onChange={e=>setName(e.target.value)} /></label>}
       {mode==='pending'&&<div className="miih-admin-callout">Your application must be approved by the Super Admin. You can check its status here.</div>}
       {error&&<p className="miih-admin-error" role="alert">{error}</p>}{info&&<p className="miih-admin-good" role="status">{info}</p>}

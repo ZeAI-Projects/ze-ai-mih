@@ -1,6 +1,6 @@
 from fastapi import HTTPException
 from src.repository.query_utils import one,many
-from src.service.access_service import require
+from src.service.access_service import MANAGER_ROLES, require
 from pydantic import BaseModel,Field,ConfigDict
 
 class Preset(BaseModel):
@@ -20,7 +20,7 @@ async def all_presets(db,admin):
 
 async def save(db,admin,payload):
     await require(db,admin,'EXPORT_CREATE')
-    if payload.dataset=='PAYMENTS' and admin['role']!='SUPER_ADMIN':
+    if payload.dataset=='PAYMENTS' and admin['role'] not in MANAGER_ROLES:
         raise HTTPException(403,'Cannot save payment exports')
     # The preset is data only. Exports recheck dataset permissions on every request.
     import json

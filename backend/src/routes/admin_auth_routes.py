@@ -46,7 +46,9 @@ async def login(account:Account):
 @router.patch('/admin/profile')
 async def profile_update(body:ProfileUpdate,admin=Depends(current_admin),db:AsyncSession=Depends(get_db_session)):
     row=await one(db,'''UPDATE public.admin_users SET full_name=:name,modified_by=:id
-      WHERE id=:id RETURNING id,full_name,email,role,approval_status''',
+      WHERE id=:id RETURNING id,full_name,email,role,approval_status,account_status,
+        account_status_changed_at,account_status_changed_by,deleted_at,deleted_by,
+        deletion_reason''',
       {'id':admin['id'],'name':body.full_name.strip()})
     await db.commit()
     return row

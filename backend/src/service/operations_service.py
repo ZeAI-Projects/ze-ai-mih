@@ -1,7 +1,7 @@
 from fastapi import HTTPException
 from sqlalchemy import text
 from src.repository.query_utils import one,many,scalar
-from src.service.access_service import require,require_super
+from src.service.access_service import MANAGER_ROLES,require,require_manager
 
 async def overview(db,admin,edition_id=None):
     await require(db,admin,'DASHBOARD_VIEW')
@@ -39,7 +39,7 @@ async def overview(db,admin,edition_id=None):
       FROM public.team_registrations r JOIN public.hackathon_editions e ON e.id=r.edition_id
       WHERE e.edition_code LIKE 'MIIH_TEST_%' AND r.status<>'DRAFT'
       AND (CAST(:edition AS uuid) IS NULL OR r.edition_id=:edition)''',params)
-    if admin['role']=='SUPER_ADMIN':
+    if admin['role'] in MANAGER_ROLES:
         response['verified_revenue']=await scalar(db,'''SELECT
           COALESCE((SELECT sum(p.claimed_amount) FROM public.payment_submissions p
            JOIN public.team_registrations r ON r.id=p.registration_id
@@ -83,7 +83,7 @@ async def participants(db,admin,edition_id=None,search=None,limit=100,offset=0,s
       {'status':status,'eid':edition_id,'term':search,'max':limit,'skip':offset})
 
 async def revenue(db,admin,edition_id=None,status=None,limit=100,offset=0):
-    require_super(admin)
+    require_manager(admin)
     return await many(db,'''SELECT p.id,p.registration_id,r.registration_code,r.team_name,
        p.transaction_id,p.proof_file_id,p.claimed_amount,p.currency,p.status,
        p.submitted_at,p.verified_at,p.rejection_reason,
@@ -101,7 +101,7 @@ async def revenue(db,admin,edition_id=None,status=None,limit=100,offset=0):
 
 async def team_payment_evidence(db,admin,registration_id):
     # Pending evidence is reviewed from Teams, never counted in Revenue.
-    require_super(admin)
+    require_manager(admin)
     return await many(db,'''SELECT p.id,p.registration_id,p.transaction_id,p.proof_file_id,
         p.claimed_amount,p.currency,p.status,p.submitted_at,p.verified_at,p.rejection_reason
         FROM public.payment_submissions p JOIN public.team_registrations r
@@ -109,7 +109,7 @@ async def team_payment_evidence(db,admin,registration_id):
         WHERE p.registration_id=:id ORDER BY p.submitted_at DESC''',{'id':registration_id})
 
 async def review_payment(db,admin,payment_id,payload):
-    require_super(admin)
+    require_manager(admin)
     row=await one(db,'''SELECT * FROM public.payment_submissions WHERE id=:id FOR UPDATE''',{'id':payment_id})
     if not row:raise HTTPException(404,'Payment not found')
     if row['status']!='PENDING':raise HTTPException(409,'Only pending proofs can be reviewed')
@@ -191,7 +191,7 @@ async def history(db,admin,edition_id=None):
        WHERE (CAST(:id AS uuid) IS NULL OR h.edition_id=:id) ORDER BY h.highlight_date DESC NULLS LAST''',{'id':edition_id})}
 
 async def logs(db,admin,limit=100,offset=0):
-    require_super(admin)
+    require_manager(admin)
     return await many(db,'''SELECT l.action,l.entity_table,l.entity_id,l.activity_at,l.admin_id,
       a.full_name AS admin_name,a.email AS admin_email,l.before_value,l.after_value
       FROM public.admin_audit_logs l LEFT JOIN public.admin_users a ON a.id=l.admin_id
@@ -206,7 +206,7 @@ async def team_detail(db,admin,registration_id):
       JOIN public.hackathon_editions e ON e.id=r.edition_id
       LEFT JOIN public.domains d ON d.id=r.domain_id WHERE r.id=:id''',{'id':registration_id})
     if not row:raise HTTPException(404,'Team not found')
-    if admin['role']=='SUPER_ADMIN':
+    if admin['role'] in MANAGER_ROLES:
         show_private=True
     else:
         allowed=await __import__('src.service.access_service',fromlist=['permissions']).permissions(db,admin)

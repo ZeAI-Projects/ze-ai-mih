@@ -1,11 +1,21 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db_session
 from src.controllers import admin_management_controller as controller
-from src.models.admin_requests import ApplyForAdmin, ReviewAdmin, SetPermission, SaveAdminAccess
+from src.models.admin_requests import (
+    AccountStatus,
+    AccountStatusUpdate,
+    AdminRole,
+    ApplyForAdmin,
+    ApprovalStatus,
+    DeleteAdminAccount,
+    ReviewAdmin,
+    SaveAdminAccess,
+    SetPermission,
+)
 from src.utils.supabase_auth import VerifiedIdentity, get_verified_identity
 
 router = APIRouter(prefix='/admin', tags=['Admin Applications & Permissions'])
@@ -32,6 +42,20 @@ async def pending_applications(
     return await controller.pending(identity, session)
 
 
+@router.get('/accounts')
+async def administrator_accounts(
+        role: AdminRole | None = None,
+        approval_status: ApprovalStatus | None = None,
+        account_status: AccountStatus | None = None,
+        limit: int = Query(100, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        identity: VerifiedIdentity = Depends(get_verified_identity),
+        session: AsyncSession = Depends(get_db_session)):
+    return await controller.accounts(
+        identity, session, role, approval_status, account_status, limit, offset,
+    )
+
+
 @router.patch('/applications/{admin_id}')
 async def review_admin_application(
         admin_id: UUID, payload: ReviewAdmin,
@@ -54,3 +78,21 @@ async def save_admin_access(
         identity: VerifiedIdentity = Depends(get_verified_identity),
         session: AsyncSession = Depends(get_db_session)):
     return await controller.save_access(identity, session, admin_id, payload)
+
+
+@router.patch('/accounts/{admin_id}/status')
+async def update_account_status(
+        admin_id: UUID, payload: AccountStatusUpdate,
+        identity: VerifiedIdentity = Depends(get_verified_identity),
+        session: AsyncSession = Depends(get_db_session)):
+    return await controller.update_account_status(
+        identity, session, admin_id, payload,
+    )
+
+
+@router.delete('/accounts/{admin_id}')
+async def delete_account(
+        admin_id: UUID, payload: DeleteAdminAccount,
+        identity: VerifiedIdentity = Depends(get_verified_identity),
+        session: AsyncSession = Depends(get_db_session)):
+    return await controller.delete_account(identity, session, admin_id, payload)

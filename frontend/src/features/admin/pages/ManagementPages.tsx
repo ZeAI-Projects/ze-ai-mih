@@ -1,6 +1,6 @@
 import { ThemedDateTime } from '../ThemedDateTime';
 import { ProblemStatementsPanel } from '../ProblemStatementsPanel';
-import { adminConfirm, adminPrompt, adminFormDialog } from '../AdminDialogs';
+import { adminConfirm, adminPrompt, adminFormDialog, adminValidatedFormDialog } from '../AdminDialogs';
 import { Icon } from '@/components/ui/Icon';
 import { applyCmsItem } from '@/features/cms/PublishedContentBridge';
 import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
@@ -344,7 +344,24 @@ export function SettingsPage(){const {can,superAdmin,notify}=useAdmin();const {e
    })}</div></Panel>
 
  {superAdmin&&<Panel title="Payment settings"><p className="miih-muted-admin">The Razorpay payment URL and team registration fee are managed centrally in Admin Configuration. They are saved to Supabase for the selected event and can be changed later.</p><a href="/admin/admins#payment" className="miih-admin-outline">Open Admin Configuration →</a></Panel>}</>}
-export function AdminPermissionsPage(){const {notify}=useAdmin();const {data:admins,reload,error:adminsError,loading:adminsLoading}=useResource<Row[]>('/admin/admins',[]);const {data:catalog}=useResource<Row[]>('/admin/permission-catalog',[]);const pending=useResource<Row[]>('/admin/applications/pending',[]);const [target,setTarget]=useState('');const grants=useResource<Row[]>(target?`/admin/admins/${target}/grants`:null,[]);const [draftKeys,setDraftKeys]=useState<string[]>([]);const [roleChoice,setRoleChoice]=useState<'ADMIN'|'SUPER_ADMIN'>('ADMIN');const [savingAccess,setSavingAccess]=useState(false);const [dirtyAccess,setDirtyAccess]=useState(false);const availableKeys=catalog.filter(p=>p.assignable_to_admin===true).map(p=>first(p.permission_key));useEffect(()=>{if(!dirtyAccess){setDraftKeys(grants.data.filter(x=>x.is_granted===true).map(x=>first(x.permission_key)));setRoleChoice('ADMIN');}},[target,grants.data,dirtyAccess]);
+type AdminRole='HR_MANAGER'|'SUPER_ADMIN'|'ADMIN';
+const roleLabels:Record<AdminRole,string>={HR_MANAGER:'HR Manager',SUPER_ADMIN:'Super Admin',ADMIN:'Admin'};
+function adminRole(value:unknown):AdminRole{
+ if(value==='HR_MANAGER')return 'HR_MANAGER';
+ if(value==='SUPER_ADMIN')return 'SUPER_ADMIN';
+ return 'ADMIN';
+}
+function accountStatus(account:Row):string{
+ const explicit=first(account.account_status);
+ if(explicit)return explicit;
+ return first(account.approval_status)==='APPROVED'?'ACTIVE':first(account.approval_status)||'PENDING';
+}
+function canDeleteAdministrator(actorRole:AdminRole,targetRole:AdminRole){
+ if(actorRole==='HR_MANAGER')return targetRole==='ADMIN'||targetRole==='SUPER_ADMIN';
+ return actorRole==='SUPER_ADMIN'&&targetRole==='ADMIN';
+}
+
+export function AdminPermissionsPage(){const {profile,notify}=useAdmin();const {data:admins,reload,error:adminsError,loading:adminsLoading}=useResource<Row[]>('/admin/admins',[]);const {data:catalog}=useResource<Row[]>('/admin/permission-catalog',[]);const pending=useResource<Row[]>('/admin/applications/pending',[]);const [target,setTarget]=useState('');const grants=useResource<Row[]>(target?`/admin/admins/${target}/grants`:null,[]);const [draftKeys,setDraftKeys]=useState<string[]>([]);const [roleChoice,setRoleChoice]=useState<'ADMIN'|'SUPER_ADMIN'>('ADMIN');const [savingAccess,setSavingAccess]=useState(false);const [dirtyAccess,setDirtyAccess]=useState(false);const availableKeys=catalog.filter(p=>p.assignable_to_admin===true).map(p=>first(p.permission_key));const actorRole=adminRole(profile.role);useEffect(()=>{if(!dirtyAccess){setDraftKeys(grants.data.filter(x=>x.is_granted===true).map(x=>first(x.permission_key)));setRoleChoice('ADMIN');}},[target,grants.data,dirtyAccess]);
  async function decide(adminId:string,decision:'APPROVED'|'REJECTED'|'SUSPENDED'){
   const reason=decision==='APPROVED'?null:await adminPrompt(`Reason for ${decision.toLowerCase()} (saved with the decision)`, '', true);
   if(decision!=='APPROVED'&&(!reason||!reason.trim()))return;
@@ -354,7 +371,7 @@ export function AdminPermissionsPage(){const {notify}=useAdmin();const {data:adm
  }
  function toggleDraft(permissionKey:string,checked:boolean){
    const next=checked?[...draftKeys,permissionKey]:draftKeys.filter(k=>k!==permissionKey);
-   setDirtyAccess(true);setDraftKeys(next);setRoleChoice(availableKeys.length>0&&availableKeys.every(k=>next.includes(k))?'SUPER_ADMIN':'ADMIN');
+   setDirtyAccess(true);setDraftKeys(next);
  }
  async function saveAccess(){if(!target||savingAccess)return;
    const isPromotion=roleChoice==='SUPER_ADMIN';
@@ -362,19 +379,72 @@ export function AdminPermissionsPage(){const {notify}=useAdmin();const {data:adm
    setSavingAccess(true);
    try{await put(`/admin/${target}/access`,{permission_keys:draftKeys,role:roleChoice},true);
      setDirtyAccess(false);grants.reload();reload();notify(isPromotion?'Super Admin promotion saved.':'All selected permissions saved.');
-     if(isPromotion)setTarget('');
    }catch(e){notify(e instanceof Error?e.message:'Could not save permissions');}finally{setSavingAccess(false);}
  }
+ async function openAddAdmin(){
+  const options=actorRole==='HR_MANAGER'
+   ?[{value:'HR_MANAGER',label:'HR Manager'},{value:'SUPER_ADMIN',label:'Super Admin'},{value:'ADMIN',label:'Admin'}]
+   :[{value:'SUPER_ADMIN',label:'Super Admin'},{value:'ADMIN',label:'Admin'}];
+  const values=await adminValidatedFormDialog('Add Administrator',[
+   {key:'full_name',label:'Full Name',required:true,minLength:2,maxLength:200,autocomplete:'name'},
+   {key:'email',label:'Work Email',required:true,type:'email',maxLength:254,autocomplete:'email'},
+   {key:'password',label:'Password',required:true,type:'password',minLength:8,maxLength:256,autocomplete:'new-password',passwordToggle:true},
+   {key:'confirm_password',label:'Confirm Password',required:true,type:'password',minLength:8,maxLength:256,autocomplete:'new-password',passwordToggle:true},
+   {key:'role',label:'Role',required:true,value:'ADMIN',options},
+  ],values=>{
+   if(!values.full_name?.trim()||values.full_name.trim().length<2)return 'Enter a full name with at least 2 characters.';
+   if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(values.email?.trim()||''))return 'Enter a valid work email address.';
+   if((values.password||'').length<8)return 'Password must be at least 8 characters.';
+   if(values.password!==values.confirm_password)return 'Passwords do not match.';
+   if(!options.some(option=>option.value===values.role))return 'Select a valid administrator role.';
+   return null;
+  },{confirmLabel:'Create Admin',compact:true});
+  if(values)notify('Administrator creation is awaiting backend integration. No account was created.');
+ }
+ async function deleteAdministrator(account:Row){
+  if(!canDeleteAdministrator(actorRole,adminRole(account.role)))return;
+  const name=first(account.full_name),email=first(account.email),role=roleLabels[adminRole(account.role)];
+  const values=await adminValidatedFormDialog('Warning: Permanently Delete Administrator',[
+   {key:'name',label:'Administrator name',value:name,readonly:true,section:'details'},
+   {key:'email',label:'Administrator email',value:email,readonly:true,section:'details'},
+   {key:'role',label:'Administrator role',value:role,readonly:true,section:'details'},
+   {key:'confirmation_email',label:'Type the administrator email to confirm',required:true,autocomplete:'off',section:'confirmation'},
+  ],values=>{
+   if(values.confirmation_email?.trim().toLowerCase()!==email.trim().toLowerCase())return 'Enter the exact administrator email to continue.';
+   return null;
+  },{
+   message:'This permanently removes account access, revokes permissions and removes personal account information. This action cannot be undone.',
+   confirmLabel:'Permanently Delete',
+   destructive:true,
+   confirmDisabled:current=>current.confirmation_email?.trim().toLowerCase()!==email.trim().toLowerCase(),
+   confirmIcon:'delete',
+  });
+  if(values)notify('Permanent deletion is awaiting backend integration. No account was changed.');
+ }
  const eligible=admins.filter(a=>a.role==='ADMIN'&&a.approval_status==='APPROVED');
- return <><PageHeader eyebrow="SUPER ADMIN / ACCESS CONTROL" title="Admin Configuration" description="Approve access requests, manage administrators and assign permissions. Super Admin retains full control."/>
- <Panel title={`Access requests awaiting approval (${pending.data.length})`} toolbar={<a href="/admin/request-access" className="miih-admin-primary" target="_blank" rel="noopener noreferrer">＋ Add Admin</a>}><ErrorMessage message={pending.error}/><button className="miih-admin-outline" type="button" onClick={()=>{pending.reload();reload();}}>Refresh requests</button>{pending.loading?<Loading/>:pending.error?null:pending.data.length===0?<Empty message="No pending admin applications."/>:<DataTable rows={pending.data.map(p=>p as Row)} columns={[{key:'full_name',label:'Name'},{key:'email',label:'Email'},{key:'approval_status',label:'Status',render:v=><Badge value={v}/>},{key:'id',label:'Decision',render:v=><div className="miih-admin-row"><button className="miih-admin-outline" onClick={()=>decide(first(v),'APPROVED')}>Approve</button><button className="miih-admin-outline" onClick={()=>decide(first(v),'REJECTED')}>Reject</button></div>}]}/>}</Panel>
- <Panel title="Manage admin accounts"><ErrorMessage message={adminsError}/>{adminsLoading&&<Loading/>}<DataTable rows={admins} columns={[{key:'full_name',label:'Name'},{key:'email',label:'Email'},{key:'role',label:'Role',render:v=><Badge value={v}/>},{key:'approval_status',label:'Approval',render:v=><Badge value={v}/>},{key:'id',label:'Access',render:(_v,r)=>r.role==='SUPER_ADMIN'?'Protected Super Admin':r.approval_status==='APPROVED'?<button className="miih-admin-link" onClick={()=>decide(first(r.id),'SUSPENDED')}>Suspend</button>:'—'}]}/></Panel>
+ return <><PageHeader eyebrow="SUPER ADMIN / ACCESS CONTROL" title="Admin Configuration" description="Approve access requests, manage administrators and assign permissions. Super Admin retains full control." actions={(actorRole==='HR_MANAGER'||actorRole==='SUPER_ADMIN')?<button type="button" className="miih-admin-primary" onClick={()=>void openAddAdmin()}>＋ Add Admin</button>:undefined}/>
+ <Panel title={`Access requests awaiting approval (${pending.data.length})`} toolbar={<button className="miih-admin-outline" type="button" onClick={()=>{pending.reload();reload();}}>Refresh requests</button>}><ErrorMessage message={pending.error}/>{pending.loading?<Loading/>:pending.error?null:pending.data.length===0?<Empty message="No pending admin applications."/>:<DataTable rows={pending.data.map(p=>p as Row)} columns={[{key:'full_name',label:'Name'},{key:'email',label:'Email'},{key:'approval_status',label:'Status',render:v=><Badge value={v}/>},{key:'id',label:'Decision',render:v=><div className="miih-admin-row"><button className="miih-admin-outline" onClick={()=>decide(first(v),'APPROVED')}>Approve</button><button className="miih-admin-outline" onClick={()=>decide(first(v),'REJECTED')}>Reject</button></div>}]}/>}</Panel>
+ <Panel title="Manage admin accounts"><ErrorMessage message={adminsError}/>{adminsLoading&&<Loading/>}<DataTable rows={admins} columns={[
+  {key:'full_name',label:'Name'},
+  {key:'email',label:'Email'},
+  {key:'role',label:'Role',render:v=><Badge value={roleLabels[adminRole(v)]}/>},
+  {key:'approval_status',label:'Approval',render:v=><Badge value={v}/>},
+  {key:'account_status',label:'Account status',render:(v,r)=><Badge value={v||accountStatus(r)}/>},
+  {key:'id',label:'Actions',render:(v,r)=>{
+   const role=adminRole(r.role),status=accountStatus(r);
+   return <div className="miih-admin-row">
+    {role==='ADMIN'&&status==='ACTIVE'&&<button className="miih-admin-link" onClick={()=>decide(first(v),'SUSPENDED')}>Suspend</button>}
+    {status==='SUSPENDED'&&<button className="miih-admin-link" onClick={()=>decide(first(v),'APPROVED')}>Reactivate</button>}
+    {canDeleteAdministrator(actorRole,role)&&<button type="button" className="miih-admin-danger miih-admin-delete-icon" aria-label="Permanently Delete" title="Permanently Delete" onClick={()=>void deleteAdministrator(r)}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4.8c0-.44.36-.8.8-.8h4.4c.44 0 .8.36.8.8V7m-8.5 0 .75 12.1c.04.51.47.9.98.9h8.54c.51 0 .94-.39.98-.9L18.5 7M10 11v5m4-5v5" /></svg></button>}
+   </div>;
+  }},
+ ]}/></Panel>
  <Panel title="Permission configuration"><label className="miih-admin-inline-label">Regular Admin <select value={target} onChange={e=>{setTarget(e.target.value);setDirtyAccess(false);}}><option value="">Select an approved Admin</option>{eligible.map(a=><option key={first(a.id)} value={first(a.id)}>{first(a.full_name)} ({first(a.email)})</option>)}</select></label>
  {target&&<><p className="miih-muted-admin">Choose the permissions, then confirm once. Nothing is saved until you click Confirm access.</p>
- <div className="miih-admin-row"><button type="button" className="miih-admin-outline" onClick={()=>{setDirtyAccess(true);setDraftKeys([...availableKeys]);setRoleChoice('SUPER_ADMIN');}}>Select all</button><button type="button" className="miih-admin-outline" onClick={()=>{setDirtyAccess(true);setDraftKeys([]);setRoleChoice('ADMIN');}}>Clear all</button><span>{draftKeys.length} of {availableKeys.length} selected</span></div>
- <div className="miih-admin-inline-label"><label>Role <select value={roleChoice} onChange={e=>{const r=e.target.value as 'ADMIN'|'SUPER_ADMIN';setDirtyAccess(true);setRoleChoice(r);if(r==='SUPER_ADMIN')setDraftKeys([...availableKeys]);}}><option value="ADMIN">Regular Admin</option><option value="SUPER_ADMIN">Promote to Super Admin</option></select></label></div>
+ <div className="miih-admin-row"><button type="button" className="miih-admin-outline" onClick={()=>{setDirtyAccess(true);setDraftKeys([...availableKeys]);}}>Select all</button><button type="button" className="miih-admin-outline" onClick={()=>{setDirtyAccess(true);setDraftKeys([]);}}>Clear all</button><span>{draftKeys.length} of {availableKeys.length} selected</span></div>
+ <div className="miih-admin-inline-label"><label>Role <select value={roleChoice} onChange={e=>{setDirtyAccess(true);setRoleChoice(e.target.value as 'ADMIN'|'SUPER_ADMIN');}}><option value="ADMIN">Regular Admin</option><option value="SUPER_ADMIN">Promote to Super Admin</option></select></label></div>
  <div className="miih-permission-matrix miih-permission-compact">{catalog.filter(p=>p.assignable_to_admin===true).map(p=>{const key=first(p.permission_key);return <label key={key}><input type="checkbox" checked={draftKeys.includes(key)} onChange={e=>toggleDraft(key,e.target.checked)}/><span><b>{first(p.display_name)}</b></span></label>})}</div>
- {roleChoice==='SUPER_ADMIN'&&<p className="miih-admin-error">All available permissions selected. Confirming will promote this account to Super Admin.</p>}
+ {roleChoice==='SUPER_ADMIN'&&<p className="miih-admin-error">Confirming will promote this account to Super Admin.</p>}
  <button type="button" className="miih-admin-primary" disabled={savingAccess||grants.loading} onClick={()=>void saveAccess()}>{savingAccess?'Saving…':'Confirm access & save permissions'}</button></>}
  </Panel><RazorpayAdminConfiguration/></>}
 

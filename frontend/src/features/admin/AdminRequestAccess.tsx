@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, post, ApiError, type Session } from '@/lib/miihApi';
+import { Icon } from '@/components/ui/Icon';
 import './styles/admin.css';
 
 type Application = { approval_status: string };
@@ -49,6 +50,8 @@ export function AdminRequestAccessPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmVisible, setConfirmVisible] = useState(false);
 
   useEffect(() => {
     if (stage === 'done') return;
@@ -191,20 +194,32 @@ export function AdminRequestAccessPage() {
               </div>
             )}
             <form onSubmit={submit} className="miih-access-form">
-              <label>Full name
-                <input required minLength={2} maxLength={200} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
-              </label>
-              <label>Work email
-                <input required type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@zeaisoft.com" />
-              </label>
-              <label>{stage === 'create' ? 'Create password' : 'Account password'}
-                <input required type="password" autoComplete={stage === 'create' ? 'new-password' : 'current-password'} minLength={8} value={password} onChange={e => setPassword(e.target.value)} />
-              </label>
-              {stage === 'create' && (
-                <label>Confirm password
-                  <input required type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} />
+              <div className="miih-access-field-grid">
+                <label>Full name
+                  <input required minLength={2} maxLength={200} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
                 </label>
-              )}
+                <label>Work email
+                  <input required type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@zeaisoft.com" />
+                </label>
+                <label>{stage === 'create' ? 'Create password' : 'Account password'}
+                  <div className="miih-access-password">
+                    <input required type={passwordVisible ? 'text' : 'password'} autoComplete={stage === 'create' ? 'new-password' : 'current-password'} minLength={8} value={password} onChange={e => setPassword(e.target.value)} />
+                    <button type="button" aria-label={`${passwordVisible ? 'Hide' : 'Show'} ${stage === 'create' ? 'password' : 'account password'}`} aria-pressed={passwordVisible} onClick={() => setPasswordVisible(visible => !visible)}>
+                      <Icon name={passwordVisible ? 'eyeOff' : 'eye'} />
+                    </button>
+                  </div>
+                </label>
+                {stage === 'create' && (
+                  <label>Confirm password
+                    <div className="miih-access-password">
+                      <input required type={confirmVisible ? 'text' : 'password'} autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} />
+                      <button type="button" aria-label={`${confirmVisible ? 'Hide' : 'Show'} confirmed password`} aria-pressed={confirmVisible} onClick={() => setConfirmVisible(visible => !visible)}>
+                        <Icon name={confirmVisible ? 'eyeOff' : 'eye'} />
+                      </button>
+                    </div>
+                  </label>
+                )}
+              </div>
               {error && <p className="miih-admin-error" role="alert">{error}</p>}
               <button className="miih-admin-primary" disabled={busy} type="submit">
                 {busy ? 'Please wait…' : stage === 'create' ? 'Create account and request access' : 'Sign in & submit approval request'}

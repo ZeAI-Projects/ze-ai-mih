@@ -2,7 +2,7 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import text
 from src.repository.query_utils import one,many,scalar
-from src.service.access_service import require,require_super
+from src.service.access_service import require,require_manager
 from src.service.admin_activity import record
 
 async def slots(db,admin,page=None):
@@ -54,7 +54,7 @@ async def create_revision(db,admin,slot_id:UUID,payload):
     return revision
 
 async def publish_revision(db,admin,revision_id:UUID):
-    require_super(admin)
+    require_manager(admin)
     row=await one(db,'''SELECT r.*,s.page_key FROM public.site_content_revisions r
       JOIN public.site_content_slots s ON s.id=r.slot_id WHERE r.id=:id''',{'id':revision_id})
     if not row:raise HTTPException(404,'Revision not found')

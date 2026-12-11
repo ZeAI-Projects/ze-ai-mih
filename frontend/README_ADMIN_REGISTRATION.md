@@ -28,11 +28,20 @@ if not exist .env.local copy .env.example .env.local
 notepad .env.local
 ```
 
-Set **only the browser-safe API URL**:
+Set the browser-safe API and Supabase Auth values:
 
 ```env
 VITE_API_BASE_URL=http://127.0.0.1:5000/api/v1
+VITE_SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+VITE_SUPABASE_PUBLISHABLE_KEY=YOUR_PUBLISHABLE_KEY
 ```
+
+Add the frontend password-reset route to Supabase Auth's allowed redirect URLs:
+
+- Local: `http://127.0.0.1:4173/admin/reset-password`
+- Production: `https://YOUR_FRONTEND_HOST/admin/reset-password`
+
+The frontend uses only the publishable key. Never add the service-role key or database password to Vite environment variables.
 
 4. Keep the separate FastAPI backend running on port 5000 in another CMD terminal. Its own backend `.env` must have `SUPABASE_URL`, `DATABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (private uploads), and `FRONTEND_ORIGINS` for your dev/deployed frontend.
 5. Start Vite:

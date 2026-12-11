@@ -19,6 +19,8 @@ const FormEditorPage = lazy(() => import('@/features/admin/pages/ManagementPages
 const SettingsPage = lazy(() => import('@/features/admin/pages/ManagementPages').then(m => ({default:m.SettingsPage})));
 const AdminPermissionsPage = lazy(() => import('@/features/admin/pages/ManagementPages').then(m => ({default:m.AdminPermissionsPage})));
 const MediaStudio = lazy(() => import('@/features/admin/MediaStudio').then(m => ({default:m.MediaStudio})));
+const PasswordRecovery = lazy(() => import('@/features/admin/PasswordRecovery').then(m => ({default:m.ForgotPasswordPage})));
+const ResetPassword = lazy(() => import('@/features/admin/PasswordRecovery').then(m => ({default:m.ResetPasswordPage})));
 
 function LegacySection({ section }: { section: string }) {
   const { search } = useLocation();
@@ -34,6 +36,8 @@ export const router = createBrowserRouter([
     {path:'*',element:<NotFoundPage/>},
   ]},
   {path:'/admin/request-access',element:<Suspense fallback={<p role="status">Loading…</p>}><AdminRequestAccessPage/></Suspense>},
+  {path:'/admin/forgot-password',element:<Suspense fallback={<p role="status">Loading…</p>}><PasswordRecovery/></Suspense>},
+  {path:'/admin/reset-password',element:<Suspense fallback={<p role="status">Loading…</p>}><ResetPassword/></Suspense>},
   {path:'/admin',element:<Suspense fallback={<p role="status">Loading admin…</p>}><AdminPortal/></Suspense>,children:[
     {index:true,element:<Navigate to="dashboard" replace/>},
     {path:'login',element:<Navigate to="../dashboard" replace/>},
@@ -51,7 +55,7 @@ export const router = createBrowserRouter([
     {path:'form',element:<ProtectedAdminPage permission="FORM_VIEW"><FormEditorPage/></ProtectedAdminPage>},
     {path:'settings',element:<ProtectedAdminPage permission="EVENT_VIEW"><SettingsPage/></ProtectedAdminPage>},
     {path:'exports',element:<Navigate to="../teams" replace/>},
-    {path:'admins',element:<ProtectedAdminPage permission="SUPER_ADMIN"><AdminPermissionsPage/></ProtectedAdminPage>},
+    {path:'admins',element:<ProtectedAdminPage permission="ADMIN_MANAGER"><AdminPermissionsPage/></ProtectedAdminPage>},
     {path:'profile',element:<ProfilePage/>},
   ]},
 ]);

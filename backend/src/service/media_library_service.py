@@ -12,7 +12,7 @@ from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
 from src.repository.query_utils import many, one
-from src.service.access_service import require, require_super
+from src.service.access_service import require, require_manager
 from src.service import cms_service
 from src.models.admin_ops_requests import ContentRevision
 from sqlalchemy import text
@@ -128,7 +128,7 @@ async def replace_media(db, admin, key: str, replacement: MediaReplacement):
 
 
 async def publish_media(db, admin, revision_id: UUID):
-    require_super(admin)
+    require_manager(admin)
     found = await one(db, '''
         SELECT r.id FROM public.site_content_revisions r
         JOIN public.site_content_slots s ON s.id=r.slot_id
@@ -139,7 +139,7 @@ async def publish_media(db, admin, revision_id: UUID):
     return await cms_service.publish_revision(db, admin, revision_id)
 
 async def restore_original(db, admin, key: str):
-    require_super(admin)
+    require_manager(admin)
     if not any(item['key']==key for item in manifest()):
         raise HTTPException(404,'Media item not found')
     slot=await one(db,"""SELECT id FROM public.site_content_slots

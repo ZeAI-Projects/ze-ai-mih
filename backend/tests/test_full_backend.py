@@ -14,7 +14,7 @@ from src.service.export_service import render_excel,render_csv,DEFAULT_COLS
 from src.service.payment_pricing import normalize_team_size_pricing,payment_rules_from_config
 from src.service import registration_service
 from src.service.registration_service import verify_draft_token,payment_rule_for_team_size
-from src.service.access_service import require_super
+from src.service.access_service import require_manager
 from src.models.admin_ops_requests import PaymentSettingsUpdate,TeamSizePaymentRule
 from src.models.registration_requests import PaymentEvidence
 from openpyxl import load_workbook
@@ -193,8 +193,8 @@ async def test_payment_evidence_rejects_team_size_below_first_threshold(monkeypa
     assert error.value.status_code==409
     assert error.value.detail=='Payment is not configured for a team of 2 members'
 
-def test_admin_cannot_become_super_admin():
-    with pytest.raises(HTTPException) as e:require_super({'role':'ADMIN'})
+def test_admin_cannot_use_manager_only_operation():
+    with pytest.raises(HTTPException) as e:require_manager({'role':'ADMIN'})
     assert e.value.status_code==403
 
 def test_registration_edit_token_is_hashed_and_required():

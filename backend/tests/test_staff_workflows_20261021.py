@@ -63,8 +63,13 @@ class Session:
     def __init__(self):self.queries=[];self.commits=0
     async def execute(self, stmt,params=None):
         sql=str(stmt);self.queries.append((sql,params))
-        if 'SELECT id,role,approval_status FROM public.admin_users' in sql:
-            return Result([{'id':TARGET,'role':'ADMIN','approval_status':'APPROVED'}])
+        if 'SELECT id,role,approval_status,account_status FROM public.admin_users' in sql:
+            return Result([{
+                'id': TARGET,
+                'role': 'ADMIN',
+                'approval_status': 'APPROVED',
+                'account_status': 'ACTIVE',
+            }])
         if 'SELECT permission_key FROM public.admin_permission_catalog' in sql:
             return Result(['TEAMS_VIEW','DASHBOARD_VIEW'])
         if 'SELECT permission_key FROM public.admin_permission_assignments' in sql:
@@ -76,20 +81,19 @@ ACTOR=uuid4();TARGET=uuid4()
 @pytest.mark.asyncio
 async def test_bulk_permissions_one_commit_and_one_audit():
     session=Session()
-    result=await AdminManagementRepository(session).save_access(ACTOR,TARGET,['TEAMS_VIEW'],'ADMIN')
+    result=await AdminManagementRepository(session).save_access(ACTOR,TARGET,['TEAMS_VIEW'])
     assert result=='OK' and session.commits==1
     assert len([x for x,_ in session.queries if 'INSERT INTO public.admin_audit_logs' in x])==1
     assert not any('UPDATE public.admin_users SET role' in x for x,_ in session.queries)
 
 @pytest.mark.asyncio
-async def test_promoting_super_admin_requires_all_permissions():
+async def test_permission_selection_never_changes_role():
     session=Session()
-    result=await AdminManagementRepository(session).save_access(ACTOR,TARGET,['TEAMS_VIEW'],'SUPER_ADMIN')
-    assert result=='REQUIRES_ALL' and session.commits==0
-    session=Session()
-    result=await AdminManagementRepository(session).save_access(ACTOR,TARGET,['TEAMS_VIEW','DASHBOARD_VIEW'],'SUPER_ADMIN')
+    result=await AdminManagementRepository(session).save_access(
+        ACTOR, TARGET, ['TEAMS_VIEW', 'DASHBOARD_VIEW'],
+    )
     assert result=='OK' and session.commits==1
-    assert any('UPDATE public.admin_users SET role' in x for x,_ in session.queries)
+    assert not any('UPDATE public.admin_users SET role' in x for x,_ in session.queries)
 
 @pytest.mark.asyncio
 async def test_revenue_query_excludes_unapproved_and_unverified(monkeypatch):
