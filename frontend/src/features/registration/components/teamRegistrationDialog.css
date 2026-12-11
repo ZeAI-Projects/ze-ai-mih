@@ -26,6 +26,9 @@
 .miih-modal-body::-webkit-scrollbar-thumb{background:#ad8ad8;border-radius:999px;}
 @media(max-width:680px){.miih-registration-modal{max-height:98dvh;}}
 
+.miih-form-field,[data-validation-key]{scroll-margin-block:96px;}
+.miih-action-error{margin:0 0 16px;}
+
 .miih-form-field[data-invalid='true'] input:not([type=radio]):not([type=checkbox]),
 .miih-form-field[data-invalid='true'] select,
 .miih-form-field[data-invalid='true'] textarea { border-color:var(--danger)!important; }
