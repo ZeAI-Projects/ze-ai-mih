@@ -115,3 +115,29 @@ async def test_draft_payment_cannot_be_verified(monkeypatch):
     with pytest.raises(HTTPException) as ex:
         await operations_service.review_payment(None,{'role':'SUPER_ADMIN'},uuid4(),Payload())
     assert ex.value.status_code==409
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('role',['HR_MANAGER','SUPER_ADMIN'])
+async def test_manager_roles_fetch_identical_team_payment_evidence(monkeypatch,role):
+    evidence=[{'id':uuid4(),'registration_id':RID,'transaction_id':'TXN-1',
+               'claimed_amount':3000,'currency':'INR','status':'PENDING'}]
+    captured=[]
+    async def fake_many(db,sql,params):
+        captured.append((sql,params))
+        return evidence
+    monkeypatch.setattr(operations_service,'many',fake_many)
+    result=await operations_service.team_payment_evidence(
+        None,{'role':role},RID,
+    )
+    assert result==evidence
+    assert captured[0][1]=={'id':RID}
+
+
+@pytest.mark.asyncio
+async def test_regular_admin_cannot_fetch_team_payment_evidence():
+    with pytest.raises(HTTPException) as error:
+        await operations_service.team_payment_evidence(
+            None,{'role':'ADMIN'},RID,
+        )
+    assert error.value.status_code==403

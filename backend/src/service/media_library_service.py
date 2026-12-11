@@ -1,7 +1,7 @@
 """Staff-facing media library built on existing CMS tables (no schema migration).
 
 Every bundled public image/video is catalogued. Replacements are admin-uploaded
-public Supabase assets, versioned as drafts and published by Super Admin.
+public Supabase assets, versioned as drafts and published by administrator managers.
 """
 import json
 from functools import lru_cache

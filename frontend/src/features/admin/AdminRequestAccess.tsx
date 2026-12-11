@@ -37,7 +37,7 @@ function saveDraft(draft: Draft | null) {
 
 /**
  * A staff applicant uses a short-lived login token ONLY for /admin/apply.
- * This never replaces an existing Super Admin session in the same browser.
+ * This never replaces an existing administrator manager session in the same browser.
  */
 export function AdminRequestAccessPage() {
   const [initialDraft] = useState(readDraft);
@@ -122,7 +122,7 @@ export function AdminRequestAccessPage() {
           setStage('done');
           saveDraft(null);
           setMessage(nextStatus === 'PENDING'
-            ? 'Your access request is submitted and is awaiting Super Admin approval.'
+            ? 'Your access request is submitted and is awaiting administrator manager approval.'
             : `Application status: ${nextStatus}.`);
         } catch (signInError) {
           setStage('complete');
@@ -138,7 +138,7 @@ export function AdminRequestAccessPage() {
         setStage('done');
         saveDraft(null);
         setMessage(nextStatus === 'PENDING'
-          ? 'Your application has been submitted. The Super Admin can now see it in Admin Configuration.'
+          ? 'Your application has been submitted. An administrator manager can now see it in Admin Configuration.'
           : `Your existing application status is ${nextStatus}.`);
       }
       setPassword('');
@@ -173,17 +173,17 @@ export function AdminRequestAccessPage() {
         <p className="miih-access-intro">
           {stage === 'done'
             ? 'Your request and account status are shown below.'
-            : 'Create an account, confirm your email when required, and submit your name for Super Admin review. Creating an account alone does not submit the application.'}
+            : 'Create an account, confirm your email when required, and submit your name for administrator manager review. Creating an account alone does not submit the application.'}
         </p>
         {message && <div className="miih-admin-good" role="status">{message}</div>}
         {stage === 'done' ? (
           <div className="miih-admin-callout" role="status">
             <strong>{status === 'PENDING' ? 'Awaiting approval' : `Status: ${status}`}</strong>
             <p>{status === 'PENDING'
-              ? 'The Super Admin can review this request under Admin Configuration. You will not receive admin access until approved.'
+              ? 'An administrator manager can review this request under Admin Configuration. You will not receive admin access until approved.'
               : status === 'APPROVED'
                 ? 'You can sign in to the admin dashboard.'
-                : 'Check with your Super Admin before attempting another request.'}</p>
+                : 'Check with an administrator manager before attempting another request.'}</p>
           </div>
         ) : (
           <>
@@ -233,7 +233,7 @@ export function AdminRequestAccessPage() {
           </>
         )}
         <a className="miih-admin-outline" href="/admin/login">Go to Admin sign in</a>
-        <div className="miih-access-steps"><span>1 · Create account</span><span>2 · Submit request</span><span>3 · Super Admin approval</span></div>
+        <div className="miih-access-steps"><span>1 · Create account</span><span>2 · Submit request</span><span>3 · Manager approval</span></div>
       </div>
     </div>
   );

@@ -10,7 +10,7 @@ import './styles/admin.css';
 import { AdminDialogHost } from './AdminDialogs';
 import type { Theme } from '@/hooks/use_theme';
 
-export type AdminContextValue = { profile:AdminProfile;permissions:Set<string>;superAdmin:boolean;adminManager:boolean;can:(permission:string)=>boolean;logout:()=>void;notify:(message:string)=>void;updateProfile:(name:string)=>void };
+export type AdminContextValue = { profile:AdminProfile;permissions:Set<string>;adminManager:boolean;can:(permission:string)=>boolean;logout:()=>void;notify:(message:string)=>void;updateProfile:(name:string)=>void };
 const Context=createContext<AdminContextValue|null>(null);
 export function useAdmin(){const ctx=useContext(Context);if(!ctx)throw new Error('Missing AdminContext');return ctx;}
 function AdminZeaiMark(){
@@ -95,17 +95,17 @@ export function useResource<T>(path:string|null,initial:T,watch:unknown[]=[]){
   },[path,tick,...watch]);
   return {data,setData,loading,error,reload:()=>setTick(t=>t+1)};
 }
-const navigation=[
+const navigation:{name:string;slug:string;symbol:string;permission?:string;managerOnly?:boolean}[]=[
   {name:'Dashboard',slug:'dashboard',symbol:'▦',permission:'DASHBOARD_VIEW'},
   {name:'Teams',slug:'teams',symbol:'♙',permission:'TEAMS_VIEW'},
   {name:'Participants',slug:'participants',symbol:'◉',permission:'PARTICIPANTS_VIEW'},
-  {name:'Revenue',slug:'revenue',symbol:'₹',permission:'SUPER_ADMIN'},
+  {name:'Revenue',slug:'revenue',symbol:'₹',managerOnly:true},
   {name:'Statistics',slug:'statistics',symbol:'▥',permission:'STATISTICS_VIEW'},
-  {name:'Audit Log',slug:'audit-log',symbol:'◷',permission:'HISTORY_VIEW'},
+  {name:'Audit Log',slug:'audit-log',symbol:'◷',managerOnly:true},
   {name:'Studio',slug:'studio',symbol:'▧',permission:'SITE_PREVIEW'},
   {name:'Registration Form',slug:'form',symbol:'☷',permission:'FORM_VIEW'},
   {name:'Hackathon Settings',slug:'settings',symbol:'⚙',permission:'EVENT_VIEW'},
-  {name:'Admin Configuration',slug:'admins',symbol:'♜',permission:'SUPER_ADMIN'},
+  {name:'Admin Configuration',slug:'admins',symbol:'♜',managerOnly:true},
   {name:'My Profile',slug:'profile',symbol:'♧',permission:'ANY'},
 ];
 export function AdminPortal(){
@@ -174,7 +174,6 @@ export function AdminPortal(){
   const ctx=useMemo<AdminContextValue|null>(()=> profile?({
     profile,
     permissions,
-    superAdmin:profile.role==='SUPER_ADMIN',
     adminManager:profile.role==='HR_MANAGER'||profile.role==='SUPER_ADMIN',
     can:(perm:string)=>profile.role==='HR_MANAGER'||profile.role==='SUPER_ADMIN'||perm==='ANY'||permissions.has(perm),
     logout,
@@ -190,7 +189,7 @@ export function AdminPortal(){
       <NavLink className="miih-admin-brand" to="/admin/dashboard" aria-label="Admin dashboard"><AdminZeaiMark/></NavLink>
       <div className="miih-side-divider"/>
       <nav className="miih-sidebar-navigation" aria-label="Admin pages">
-        {sections.map((group,i)=><div className="miih-sidebar-group" key={i}><span className="miih-sidebar-caption">{['OPERATIONS','MANAGEMENT','ACCOUNT'][i]}</span>{group.filter(item=>ctx.can(item.permission)).map(item=><NavLink key={item.slug} to={`/admin/${item.slug}`} className={({isActive})=>`miih-side-link ${isActive?'selected':''}`}><span>{item.symbol}</span>{item.name}</NavLink>)}</div>)}
+        {sections.map((group,i)=><div className="miih-sidebar-group" key={i}><span className="miih-sidebar-caption">{['OPERATIONS','MANAGEMENT','ACCOUNT'][i]}</span>{group.filter(item=>item.managerOnly?ctx.adminManager:item.permission?ctx.can(item.permission):false).map(item=><NavLink key={item.slug} to={`/admin/${item.slug}`} className={({isActive})=>`miih-side-link ${isActive?'selected':''}`}><span>{item.symbol}</span>{item.name}</NavLink>)}</div>)}
       </nav>
       <div className="miih-sidebar-bottom">
         <div className="miih-sidebar-avatar" aria-hidden="true">{approvedProfile.full_name.slice(0,1).toUpperCase()}</div>
@@ -214,12 +213,12 @@ function AdminAuth({pending,onAuthenticated,theme}:{pending:boolean;onAuthentica
   const [mode,setMode]=useState<'login'|'signup'|'apply'|'pending'>(pending?'pending':'login');
   const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [name,setName]=useState('');const [error,setError]=useState('');const [info,setInfo]=useState('');const [busy,setBusy]=useState(false);
   const [passwordVisible,setPasswordVisible]=useState(false);
-  useEffect(()=>{if(!pending)return;let active=true;void get<unknown>('/admin/application-status',true).then(value=>{if(!active)return;const result=unwrap<{approval_status:string}>(value);setMode(result.approval_status==='NOT_APPLIED'?'apply':'pending');setInfo(result.approval_status==='NOT_APPLIED'?'Enter your name and submit to appear in the Super Admin approval list.':`Application status: ${result.approval_status}.`);}).catch(error=>{if(active)setError(error instanceof Error?error.message:'Unable to load application status');});return()=>{active=false;};},[pending]);
+  useEffect(()=>{if(!pending)return;let active=true;void get<unknown>('/admin/application-status',true).then(value=>{if(!active)return;const result=unwrap<{approval_status:string}>(value);setMode(result.approval_status==='NOT_APPLIED'?'apply':'pending');setInfo(result.approval_status==='NOT_APPLIED'?'Enter your name and submit to appear in the administrator manager approval list.':`Application status: ${result.approval_status}.`);}).catch(error=>{if(active)setError(error instanceof Error?error.message:'Unable to load application status');});return()=>{active=false;};},[pending]);
   async function action(e:FormEvent){e.preventDefault();setBusy(true);setError('');setInfo('');
     try{
       if(mode==='signup'){await post('/auth/signup',{email,password});setInfo('Check your email for confirmation, then sign in and apply for admin approval.');setMode('login');}
       else if(mode==='login'){const s=await post<Session>('/auth/login',{email,password});if(!s.access_token)throw new Error('Email not confirmed or session unavailable.');setSession(s);try{await onAuthenticated();}catch{/* pending profile handled by application status */}try{const status=unwrap<{approval_status:string}>(await get<unknown>('/admin/application-status',true));setMode(status.approval_status==='NOT_APPLIED'?'apply':'pending');if(status.approval_status!=='NOT_APPLIED')setInfo(`Application status: ${status.approval_status}.`);}catch{setMode('apply');}}
-      else if(mode==='apply'){await post('/admin/apply',{full_name:name},true);setMode('pending');setInfo('Application submitted to Super Admin for approval.');}
+      else if(mode==='apply'){await post('/admin/apply',{full_name:name},true);setMode('pending');setInfo('Application submitted for administrator manager approval.');}
       else {const result=unwrap<{approval_status:string}>(await get<unknown>('/admin/application-status',true));if(result.approval_status==='APPROVED')await onAuthenticated();else if(result.approval_status==='NOT_APPLIED')setMode('apply');else setInfo(`Application status: ${result.approval_status}.`);}
     }catch(e){
       if(mode==='login'&&e instanceof ApiError&&e.status===400&&e.message==='Authentication request rejected'){
@@ -230,17 +229,17 @@ function AdminAuth({pending,onAuthenticated,theme}:{pending:boolean;onAuthentica
     }finally{setBusy(false);}
   }
   return <div className="miih-admin miih-auth-screen" data-admin-theme={theme}><div className="miih-auth-intro"><div className="miih-auth-symbol">#</div><p>ZEAI SOFT / MADE IN INDIA</p><h1>Manage every detail.<br/><em>Protect every entry.</em></h1><span>Secure hackathon administration, editable content, team registrations and permission-based workflows.</span></div>
-    <form className="miih-auth-card" onSubmit={action}><p className="miih-kicker">ADMIN PORTAL</p><h2>{mode==='login'?'Administrator sign in':mode==='signup'?'Request admin access':mode==='apply'?'Complete access request':'Waiting for approval'}</h2><p>{mode==='login'?'Sign in to manage the hackathon. New staff can request access for Super Admin approval.':mode==='signup'?'Create an account to request access. You cannot enter the dashboard until a Super Admin approves you.':'Your request is subject to Super Admin approval.'}</p>
+    <form className="miih-auth-card" onSubmit={action}><p className="miih-kicker">ADMIN PORTAL</p><h2>{mode==='login'?'Administrator sign in':mode==='signup'?'Request admin access':mode==='apply'?'Complete access request':'Waiting for approval'}</h2><p>{mode==='login'?'Sign in to manage the hackathon. New staff can request access for administrator manager approval.':mode==='signup'?'Create an account to request access. You cannot enter the dashboard until an administrator manager approves you.':'Your request is subject to administrator manager approval.'}</p>
       {(mode==='login'||mode==='signup')&&<><label>Email address<input required type="email" autoComplete="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="name@zeaisoft.com"/></label><label>Password<div className="miih-auth-password"><input required minLength={8} type={passwordVisible?'text':'password'} autoComplete={mode==='signup'?'new-password':'current-password'} value={password} onChange={e=>setPassword(e.target.value)}/><button type="button" aria-label={`${passwordVisible?'Hide':'Show'} password`} aria-pressed={passwordVisible} onClick={()=>setPasswordVisible(v=>!v)}><Icon name={passwordVisible?'eyeOff':'eye'}/></button></div>{mode==='login'&&<a className="miih-auth-forgot" href="/admin/forgot-password">Forgot password?</a>}</label></>}
       {mode==='apply'&&<label>Full name<input required minLength={2} value={name} onChange={e=>setName(e.target.value)} /></label>}
-      {mode==='pending'&&<div className="miih-admin-callout">Your application must be approved by the Super Admin. You can check its status here.</div>}
+      {mode==='pending'&&<div className="miih-admin-callout">Your application must be approved by an administrator manager. You can check its status here.</div>}
       {error&&<p className="miih-admin-error" role="alert">{error}</p>}{info&&<p className="miih-admin-good" role="status">{info}</p>}
       <button className="miih-admin-primary" type="submit" disabled={busy}>{busy?'Please wait…':mode==='login'?'Sign in':mode==='signup'?'Create account & request access':mode==='apply'?'Submit application':'Check approval status'} →</button>
       <div className="miih-auth-switch">{mode==='login'?<a href="/admin/request-access">Request Admin Access →</a>:mode==='signup'?<button type="button" onClick={()=>setMode('login')}>Already have an account? Sign in</button>:<button type="button" onClick={()=>{setSession(null);setMode('login');}}>Use a different account</button>}</div><a className="miih-auth-return" href="/">← Back to Made in India</a>
     </form>
   </div>;
 }
-export function ProtectedAdminPage({permission,children}:{permission:string;children:ReactNode}){const {can}=useAdmin();return can(permission)?<>{children}</>:<Navigate to="/admin/profile" replace/>;}
+export function ProtectedAdminPage({permission,managerOnly=false,children}:{permission?:string;managerOnly?:boolean;children:ReactNode}){const {can,adminManager}=useAdmin();return (managerOnly?adminManager:permission?can(permission):false)?<>{children}</>:<Navigate to="/admin/profile" replace/>;}
 export function PageHeader({eyebrow,title,description,actions}:{eyebrow:string;title:string;description:string;actions?:ReactNode}){return <div className="miih-page-header"><div><p className="miih-kicker">{eyebrow}</p><h1>{title}</h1><p>{description}</p></div>{actions&&<div className="miih-header-actions">{actions}</div>}</div>;}
 export function Panel({children,title,toolbar}:{children?:ReactNode;title?:string;toolbar?:ReactNode}){return <section className="miih-admin-panel">{(title||toolbar)&&<div className="miih-panel-head"><h2>{title}</h2>{toolbar}</div>}{children}</section>}
 export function Loading({message='Loading data…'}:{message?:string}){return <div className="miih-admin-loading-content">{message}</div>}

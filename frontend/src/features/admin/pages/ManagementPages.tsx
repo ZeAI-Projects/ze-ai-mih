@@ -4,7 +4,7 @@ import { adminConfirm, adminPrompt, adminFormDialog, adminValidatedFormDialog } 
 import { Icon } from '@/components/ui/Icon';
 import { applyCmsItem } from '@/features/cms/PublishedContentBridge';
 import {useCallback,useEffect,useMemo,useRef,useState,type FormEvent} from 'react';
-import {patch,post,put,qs,upload,type CmsSlot,type CmsRevision,type Domain,type Edition,type FormSection,type Question,type JsonRecord,type PaymentPricingRule} from '@/lib/miihApi';
+import {api,patch,post,put,qs,upload,type CmsSlot,type CmsRevision,type Domain,type Edition,type FormSection,type Question,type JsonRecord,type PaymentPricingRule} from '@/lib/miihApi';
 import {AdminIconButton,Badge,DataTable,Empty,ErrorMessage,Loading,PageHeader,Panel,useAdmin,useResource} from '../AdminPortal';
 
 type Row=Record<string,unknown>;
@@ -88,7 +88,7 @@ function EditionSelect({editions,editionId,onChange}:{editions:Edition[];edition
  </label>;
 }
 export function CmsEditorPage({forcePage}:{forcePage?:'GALLERY'}){
- const {can,superAdmin,notify}=useAdmin();const [page,setPage]=useState(forcePage||new URLSearchParams(window.location.search).get('page')||'HOME');const [term,setTerm]=useState('');const [selected,setSelected]=useState<CmsSlot|null>(null);const [revision,setRevision]=useState<CmsRevision|null>(null);const [text,setText]=useState('');const [link,setLink]=useState('');const [alt,setAlt]=useState('');const [position,setPosition]=useState(0);const [assetId,setAssetId]=useState('');const [jsonText,setJsonText]=useState('{}');const [visible,setVisible]=useState(true);const [busy,setBusy]=useState(false);const [selector,setSelector]=useState('');const pickerFrame=useRef<HTMLIFrameElement|null>(null);const [pickerOn,setPickerOn]=useState(false);
+ const {can,adminManager,notify}=useAdmin();const [page,setPage]=useState(forcePage||new URLSearchParams(window.location.search).get('page')||'HOME');const [term,setTerm]=useState('');const [selected,setSelected]=useState<CmsSlot|null>(null);const [revision,setRevision]=useState<CmsRevision|null>(null);const [text,setText]=useState('');const [link,setLink]=useState('');const [alt,setAlt]=useState('');const [position,setPosition]=useState(0);const [assetId,setAssetId]=useState('');const [jsonText,setJsonText]=useState('{}');const [visible,setVisible]=useState(true);const [busy,setBusy]=useState(false);const [selector,setSelector]=useState('');const pickerFrame=useRef<HTMLIFrameElement|null>(null);const [pickerOn,setPickerOn]=useState(false);
  const {data:slots,loading,error}=useResource<CmsSlot[]>(`/admin/cms/slots${qs({page})}`,[]);
  const preview=useResource<CmsRevision[]>(`/admin/cms/preview/${page}`,[]);
  const filtered=useMemo(()=>slots.filter(s=>(s.editor_label+' '+s.section_key+' '+s.slot_key).toLowerCase().includes(term.toLowerCase())),[slots,term]);
@@ -110,14 +110,14 @@ export function CmsEditorPage({forcePage}:{forcePage?:'GALLERY'}){
  notify(`Draft saved for ${selected.editor_label}.`);setRevision(prev=>prev?{...prev,revision_id:r.id,status:'DRAFT'}:{slot_id:selected.id,section_key:selected.section_key,slot_key:selected.slot_key,slot_type:selected.slot_type,editor_label:selected.editor_label,revision_id:r.id,status:'DRAFT'});preview.reload();
  }catch(e){notify(e instanceof Error?e.message:'Could not save draft');}finally{setBusy(false);}}
  async function publish(){if(!revision?.revision_id)return;setBusy(true);try{await post(`/admin/cms/revisions/${revision.revision_id}/publish`,{},true);notify('Published. Refresh the public preview to see the content.');preview.reload();}catch(e){notify(e instanceof Error?e.message:'Publish failed');}finally{setBusy(false);}}
- return <><PageHeader eyebrow="CONTENT MANAGEMENT" title={forcePage?'Gallery & Media':'Website Editor'} description="Edit existing content locations, upload images and videos, save drafts and preview changes. Publishing is reserved for Super Admin." actions={<a className="miih-admin-outline" href="/admin/preview">Open site preview ↗</a>}/>
+ return <><PageHeader eyebrow="CONTENT MANAGEMENT" title={forcePage?'Gallery & Media':'Website Editor'} description="Edit existing content locations, upload images and videos, save drafts and preview changes. Publishing is reserved for administrator managers." actions={<a className="miih-admin-outline" href="/admin/preview">Open site preview ↗</a>}/>
  <div className="miih-admin-editor-layout"><Panel title="Content locations" toolbar={<span className="miih-muted-admin">{filtered.length} items</span>}><div className="miih-editor-filters">{!forcePage&&<select aria-label="Choose page" value={page} onChange={e=>{setPage(e.target.value);setSelected(null);}}>{pages.map(p=><option key={p}>{p}</option>)}</select>}<input placeholder="Find a heading, photo or field…" value={term} onChange={e=>setTerm(e.target.value)}/></div><ErrorMessage message={error}/>{loading?<Loading/>:<div className="miih-slot-list">{filtered.map(s=><button className={`miih-slot-row ${selected?.id===s.id?'selected':''}`} type="button" key={s.id} onClick={()=>setSelected(s)}><small>{s.section_key} / {s.slot_type}</small><strong>{s.editor_label}</strong><span>{s.published_revision?'Published v'+s.published_revision:'Not published'}{s.latest_draft_revision?' · Draft':''}</span></button>)}</div>}</Panel>
  <Panel title={selected?selected.editor_label:'Select content to edit'}>{selected?<div className="miih-editor-form"><p className="miih-muted-admin">{selected.editor_help||'Existing site styling and layout will not be changed.'}</p><div className="miih-admin-tally"><Badge value={revision?.status||'NO REVISION'}/><span>{selected.slot_key}</span></div><div className="miih-picker-widget"><label>Target on existing site (CSS selector)<input value={selector} onChange={e=>setSelector(e.target.value)} placeholder="Pick a visible element below"/></label><p className="miih-muted-admin">Click “Pick element”, then click any text, image or video in the preview. This binds the CMS slot without editing the original page component.</p><button className="miih-admin-outline" type="button" onClick={pickElement}>{pickerOn?'Choose an element…':'◉ Pick element from page'}</button><iframe ref={pickerFrame} title="Choose website content element" src={selected.page_key==='HOME'?'/':selected.page_key==='GLOBAL'?'/':`/${selected.page_key.toLowerCase()}`}/></div>
  {['TEXT','JSON','LINK'].includes(selected.slot_type)&&<label>{selected.slot_type==='JSON'?'JSON content':'Text content'}{selected.slot_type==='JSON'?<textarea rows={9} spellCheck={false} value={jsonText} onChange={e=>setJsonText(e.target.value)}/>:<textarea rows={5} value={text} onChange={e=>setText(e.target.value)} placeholder="Enter replacement text"/>}</label>}
  {(['LINK','TEXT','JSON','IMAGE','VIDEO','GALLERY_ITEM','BANNER'].includes(selected.slot_type))&&<label>Link URL (optional)<input type="url" value={link} onChange={e=>setLink(e.target.value)} placeholder="https://..."/></label>}
  {(['IMAGE','VIDEO','GALLERY_ITEM','BANNER'].includes(selected.slot_type))&&<><label>Upload {selected.slot_type==='VIDEO'?'MP4/WebM video':'image, video or document'}<input type="file" accept={selected.slot_type==='VIDEO'?'video/mp4,video/webm':'image/png,image/jpeg,image/webp,video/mp4,video/webm,application/pdf'} disabled={busy||!can(selected.page_key==='GALLERY'?'GALLERY_EDIT':'SITE_CONTENT_EDIT')} onChange={e=>{const f=e.target.files?.[0];if(f)void uploadCms(f);}}/></label><label>Asset ID (from upload)<input value={assetId} readOnly placeholder="Upload an asset"/></label><label>Alt text or caption<input value={alt} onChange={e=>setAlt(e.target.value)}/></label><small className="miih-muted-admin">Uploads use Supabase Storage. MP4/WebM requires the optional Storage bucket migration and project upload limits.</small></>}
  <label>Display order (gallery/media and lists)<input type="number" value={position} onChange={e=>setPosition(Number(e.target.value))}/></label><label className="miih-toggle-label"><input type="checkbox" checked={visible} onChange={e=>setVisible(e.target.checked)}/> Visible when published</label>
- <div className="miih-admin-row"><button className="miih-admin-primary" disabled={busy||!can(selected.page_key==='GALLERY'?'GALLERY_EDIT':'SITE_CONTENT_EDIT')} onClick={saveDraft}>Save new draft</button>{superAdmin&&revision?.status==='DRAFT'&&<button className="miih-admin-outline" disabled={busy} onClick={publish}>Publish draft</button>}</div><small className="miih-muted-admin">Published changes are stored in Supabase. Only supported bound site elements are replaced visually; unbound slots remain editable records until mapped.</small></div>:<Empty message="Choose a content slot on the left to edit. All registered text, image, video and gallery items are listed."/>}</Panel></div></>}
+ <div className="miih-admin-row"><button className="miih-admin-primary" disabled={busy||!can(selected.page_key==='GALLERY'?'GALLERY_EDIT':'SITE_CONTENT_EDIT')} onClick={saveDraft}>Save new draft</button>{adminManager&&revision?.status==='DRAFT'&&<button className="miih-admin-outline" disabled={busy} onClick={publish}>Publish draft</button>}</div><small className="miih-muted-admin">Published changes are stored in Supabase. Only supported bound site elements are replaced visually; unbound slots remain editable records until mapped.</small></div>:<Empty message="Choose a content slot on the left to edit. All registered text, image, video and gallery items are listed."/>}</Panel></div></>}
 export function FrontendPreviewPage(){
  const [page,setPage]=useState('HOME');const [showDrafts,setShowDrafts]=useState(true);const [screen,setScreen]=useState<'desktop'|'mobile'>('desktop');const [generation,setGeneration]=useState(0);const [frameLoaded,setFrameLoaded]=useState(0);
  const frame=useRef<HTMLIFrameElement|null>(null);
@@ -159,7 +159,7 @@ function FormVersionPreview({sections}:{sections:FormSection[]}){
     <small>{answerScopes.find(scope=>scope.value===q.answer_scope)?.label||q.answer_scope}</small>
   </div>)}</section>)}</fieldset></div></details>;
 }
-export function FormEditorPage(){const {can,superAdmin,notify}=useAdmin();const {editions,editionId,setEditionId}=useEditions();const versions=useResource<{id:string;status:string;version_number:number;name:string}[]>(editionId?`/admin/forms/editions/${editionId}/versions`:null,[]);const [versionId,setVersionId]=useState('');useEffect(()=>{if(versions.data.length&&!versions.data.some(v=>v.id===versionId))setVersionId(versions.data[0].id);},[versions.data,versionId]);const form=useResource<{id:string;status:string;sections:FormSection[]}>(versionId?`/admin/forms/versions/${versionId}`:null,{id:'',status:'DRAFT',sections:[]});const [selected,setSelected]=useState<Question|null>(null);const [label,setLabel]=useState('');const [placeholder,setPlaceholder]=useState('');const [description,setDescription]=useState('');const [inputType,setInputType]=useState<Question['input_type']>('TEXT');const [answerScope,setAnswerScope]=useState<Question['answer_scope']>('TEAM');const [required,setRequired]=useState(true);const [active,setActive]=useState(true);const [order,setOrder]=useState(0);const [busy,setBusy]=useState(false);const [optionLabel,setOptionLabel]=useState('');
+export function FormEditorPage(){const {can,adminManager,notify}=useAdmin();const {editions,editionId,setEditionId}=useEditions();const versions=useResource<{id:string;status:string;version_number:number;name:string}[]>(editionId?`/admin/forms/editions/${editionId}/versions`:null,[]);const [versionId,setVersionId]=useState('');useEffect(()=>{if(versions.data.length&&!versions.data.some(v=>v.id===versionId))setVersionId(versions.data[0].id);},[versions.data,versionId]);const form=useResource<{id:string;status:string;sections:FormSection[]}>(versionId?`/admin/forms/versions/${versionId}`:null,{id:'',status:'DRAFT',sections:[]});const [selected,setSelected]=useState<Question|null>(null);const [label,setLabel]=useState('');const [placeholder,setPlaceholder]=useState('');const [description,setDescription]=useState('');const [inputType,setInputType]=useState<Question['input_type']>('TEXT');const [answerScope,setAnswerScope]=useState<Question['answer_scope']>('TEAM');const [required,setRequired]=useState(true);const [active,setActive]=useState(true);const [order,setOrder]=useState(0);const [busy,setBusy]=useState(false);const [optionLabel,setOptionLabel]=useState('');
  useEffect(()=>{if(selected){setLabel(selected.question_label);setPlaceholder(selected.placeholder||'');setDescription(selected.description||'');setInputType(selected.input_type);setAnswerScope(selected.answer_scope);setRequired(selected.is_required);setActive(selected.is_active!==false);setOrder(selected.display_order);}},[selected]);const editable=form.data.status==='DRAFT';
  const pendingQuestionKey=useRef<string|null>(null);
  useEffect(()=>{if(form.data.id===versionId&&pendingQuestionKey.current){const question=form.data.sections.flatMap(s=>s.questions).find(q=>q.field_key===pendingQuestionKey.current);if(question){setSelected(question);pendingQuestionKey.current=null;}}},[form.data,versionId]);
@@ -197,7 +197,7 @@ export function FormEditorPage(){const {can,superAdmin,notify}=useAdmin();const 
  }
   async function renameVersion(){
   const current=versions.data.find(v=>v.id===versionId);
-  if(!current||!(current.status==='DRAFT'?can('FORM_EDIT'):superAdmin))return;
+  if(!current||!(current.status==='DRAFT'?can('FORM_EDIT'):adminManager))return;
   const name=await adminPrompt('Rename registration form version',current.name,true);
   if(name===null)return;
   const trimmed=name.trim();
@@ -213,13 +213,13 @@ export function FormEditorPage(){const {can,superAdmin,notify}=useAdmin();const 
  }
 async function publishForm(){if(!versionId||!await adminConfirm('Publish this form version? New registrations will use it. Existing registrations keep their saved form version, but questions removed or made optional in this version will no longer block their submission.', 'Publish form'))return;try{await post(`/admin/forms/versions/${versionId}/publish`,{},true);form.reload();versions.reload();notify('Form version published. Removed and optional questions will no longer block existing registrations.');}catch(e){notify(e instanceof Error?e.message:'Publish failed');}}
  return <>
-  <PageHeader eyebrow="MADE IN INDIA HACKATHON / FORM BUILDER" title="Registration Form" description="Build and preview the questions participants see. Changes stay in a draft until a Super Admin publishes them."/>
+  <PageHeader eyebrow="MADE IN INDIA HACKATHON / FORM BUILDER" title="Registration Form" description="Build and preview the questions participants see. Changes stay in a draft until an administrator manager publishes them."/>
   <Panel title="Form version" toolbar={<div className="miih-admin-row">
     <EditionSelect editions={editions} editionId={editionId} onChange={value=>{setEditionId(value);setSelected(null);}}/>
     <label className="miih-admin-inline-label">Version<select aria-label="Select form version" value={versionId} onChange={event=>{setVersionId(event.target.value);setSelected(null);}}>{versions.data.map(version=><option value={version.id} key={version.id}>v{version.version_number} — {version.name} ({version.status==='DRAFT'?'Draft':version.status==='PUBLISHED'?'Live':'Archived'})</option>)}</select></label>
     {can('FORM_EDIT')&&<AdminIconButton icon="add" label="Create new version" disabled={busy||!editionId} onClick={()=>void clone()}/>}
-    {(editable?can('FORM_EDIT'):superAdmin)&&<AdminIconButton icon="edit" label="Rename version" disabled={busy||!versionId} onClick={()=>void renameVersion()}/>}
-    {superAdmin&&editable&&<button className="miih-admin-primary" type="button" disabled={busy||form.loading} onClick={()=>void publishForm()}>Publish form</button>}
+    {(editable?can('FORM_EDIT'):adminManager)&&<AdminIconButton icon="edit" label="Rename version" disabled={busy||!versionId} onClick={()=>void renameVersion()}/>}
+    {adminManager&&editable&&<button className="miih-admin-primary" type="button" disabled={busy||form.loading} onClick={()=>void publishForm()}>Publish form</button>}
   </div>}>
     <p className="miih-muted-admin">Choose the version to review. A draft can be edited; the live version is read-only and can be copied into a new draft.</p>
   </Panel>
@@ -291,11 +291,11 @@ function RegistrationReadiness({editionId,refresh}:{editionId:string;refresh:num
    <p className="miih-muted-admin">Follow the checklist to open registration. Publishing the event alone does not publish the registration form or activate payments.</p>
    {error&&<ErrorMessage message={error}/>}{loading&&!data.checks.length&&<Loading/>}
    <div className="miih-readiness-list">{data.checks.map(c=><div className={`miih-readiness-item ${c.ok?'ok':'issue'}`} key={c.key}><span aria-hidden="true">{c.ok?'✓':'!'}</span><div><b>{c.label}</b>{!c.ok&&<small>{c.fix}</small>}</div></div>)}</div>
-   {data.is_internal_test?<p className="miih-muted-admin">Private test preview uses an approved Super Admin session in the same browser. Do not share its URL publicly.</p>:<p className="miih-muted-admin">Public registration stays unavailable until each prerequisite passes. This check does not publish anything.</p>}
+   {data.is_internal_test?<p className="miih-muted-admin">Private test preview uses an approved administrator manager session in the same browser. Do not share its URL publicly.</p>:<p className="miih-muted-admin">Public registration stays unavailable until each prerequisite passes. This check does not publish anything.</p>}
    <div className="miih-admin-row"><a className="miih-admin-outline" href={url}>Open {data.is_internal_test?'private test':'public register'} page ↗</a></div>
  </Panel>;
 }
-export function SettingsPage(){const {can,superAdmin,notify}=useAdmin();const {editions,setEditions,editionId,setEditionId,edition,reload}=useEditions();const [fields,setFields]=useState<Partial<Edition>>({});const [formDirty,setFormDirty]=useState(false);const [fieldsEditionId,setFieldsEditionId]=useState('');const [busy,setBusy]=useState(false);const [readinessRefresh,setReadinessRefresh]=useState(0);const isInternalTest=edition?.edition_code==='MIIH_TEST_48H';const domains=useResource<Domain[]>(editionId?`/admin/editions/${editionId}/domains`:null,[]);const [domainOverrides,setDomainOverrides]=useState<Record<string,boolean>>({});const [changingDomains,setChangingDomains]=useState<string[]>([]);
+export function SettingsPage(){const {can,adminManager,notify}=useAdmin();const {editions,setEditions,editionId,setEditionId,edition,reload}=useEditions();const [fields,setFields]=useState<Partial<Edition>>({});const [formDirty,setFormDirty]=useState(false);const [fieldsEditionId,setFieldsEditionId]=useState('');const [busy,setBusy]=useState(false);const [readinessRefresh,setReadinessRefresh]=useState(0);const isInternalTest=edition?.edition_code==='MIIH_TEST_48H';const domains=useResource<Domain[]>(editionId?`/admin/editions/${editionId}/domains`:null,[]);const [domainOverrides,setDomainOverrides]=useState<Record<string,boolean>>({});const [changingDomains,setChangingDomains]=useState<string[]>([]);
  useEffect(()=>{if(edition&&!formDirty){setFieldsEditionId(edition.id);setFields({title:edition.title,tagline:edition.tagline,description:edition.description,venue:edition.venue,location:edition.location,event_mode:edition.event_mode,eligibility_text:edition.eligibility_text,guidelines_text:edition.guidelines_text,min_team_size:edition.min_team_size,max_team_size:edition.max_team_size,default_team_size:edition.default_team_size,starts_at:edition.starts_at,ends_at:edition.ends_at,registration_opens_at:edition.registration_opens_at,registration_closes_at:edition.registration_closes_at});}},[edition,formDirty]);
  async function persistEdition(){const payload=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v===''?null:v]));const saved=await patch<Edition>(`/admin/editions/${editionId}`,payload,true);setEditions(items=>items.map(item=>item.id===saved.id?saved:item));setFormDirty(false);}
  async function saveEdition(){if(!editionId)return;setBusy(true);try{await persistEdition();reload();setReadinessRefresh(n=>n+1);notify(isInternalTest?'Private test details saved. View them in the private test preview; the public event is unchanged.':'Public event details saved. View them at /register.');}catch(e){notify(e instanceof Error?e.message:'Could not update edition');}finally{setBusy(false);}}
@@ -332,7 +332,7 @@ export function SettingsPage(){const {can,superAdmin,notify}=useAdmin();const {e
  <div className="miih-settings-sections">{inputGroups.map(group=><section className="miih-settings-section" key={group.title}><div><h3>{group.title}</h3><p className="miih-muted-admin">{group.description}</p></div><div className="miih-admin-form-grid">{group.fields.map(([key,label,type])=><label key={key}>{label}{type==='datetime-local'?<ThemedDateTime withTime disabled={!can('EVENT_EDIT')||busy||!editionId||fieldsEditionId!==editionId} value={localDateTime(fields[key])} onChange={value=>update(key,value?new Date(value).toISOString():null)}/>:<input type={type} disabled={!can('EVENT_EDIT')||busy||!editionId||fieldsEditionId!==editionId} value={first(fields[key])} onChange={event=>update(key,type==='number'?Number(event.target.value):event.target.value)}/>}</label>)}</div></section>)}
   <section className="miih-settings-section"><div><h3>Information for participants</h3><p className="miih-muted-admin">These details explain the event, who can join, and the participation guidelines.</p></div><div className="miih-admin-form-grid">{(['description','eligibility_text','guidelines_text'] as const).map(key=><label className="miih-admin-wide" key={key}>{key==='description'?'Event description':key==='eligibility_text'?'Who can participate?':'Participation guidelines'}<textarea rows={3} disabled={!can('EVENT_EDIT')||busy||!editionId||fieldsEditionId!==editionId} value={first(fields[key])} onChange={event=>update(key,event.target.value)}/></label>)}</div></section>
  </div>
- <div className="miih-settings-actions">{can('EVENT_EDIT')&&<button className="miih-admin-primary" disabled={busy||!editionId||fieldsEditionId!==editionId||!formDirty} onClick={saveEdition}><Icon name="save"/>{busy?'Saving…':'Save event details'}</button>}{superAdmin&&<><button className="miih-admin-outline" disabled={busy||!editionId||fieldsEditionId!==editionId} onClick={()=>publishEdition(false)}>Publish event information</button><button className="miih-admin-outline" disabled={busy||!editionId||fieldsEditionId!==editionId} onClick={()=>publishEdition(true)}>Open registration</button></>}</div>
+ <div className="miih-settings-actions">{can('EVENT_EDIT')&&<button className="miih-admin-primary" disabled={busy||!editionId||fieldsEditionId!==editionId||!formDirty} onClick={saveEdition}><Icon name="save"/>{busy?'Saving…':'Save event details'}</button>}{adminManager&&<><button className="miih-admin-outline" disabled={busy||!editionId||fieldsEditionId!==editionId} onClick={()=>publishEdition(false)}>Publish event information</button><button className="miih-admin-outline" disabled={busy||!editionId||fieldsEditionId!==editionId} onClick={()=>publishEdition(true)}>Open registration</button></>}</div>
  <p className="miih-muted-admin">Saving {edition?.edition_code}: {isInternalTest?'private test preview only':'public /register page'}. Publishing a registration form is managed separately under Registration Form.</p></Panel>
  <Panel title="Hackathon domains"><p className="miih-muted-admin">Click a domain to enable or disable it for the selected event. Changes save immediately; no page refresh needed.</p><ErrorMessage message={domains.error}/><div className="miih-domain-grid">{domains.data.map(d=>{
     const enabled=domainOverrides[`${editionId}:${d.id}`]??(d.is_enabled!==false);
@@ -343,7 +343,7 @@ export function SettingsPage(){const {can,superAdmin,notify}=useAdmin();const {e
     </label>;
    })}</div></Panel>
 
- {superAdmin&&<Panel title="Payment settings"><p className="miih-muted-admin">The Razorpay payment URL and team registration fee are managed centrally in Admin Configuration. They are saved to Supabase for the selected event and can be changed later.</p><a href="/admin/admins#payment" className="miih-admin-outline">Open Admin Configuration →</a></Panel>}</>}
+ {adminManager&&<Panel title="Payment settings"><p className="miih-muted-admin">The Razorpay payment URL and team registration fee are managed centrally in Admin Configuration. They are saved to Supabase for the selected event and can be changed later.</p><a href="/admin/admins#payment" className="miih-admin-outline">Open Admin Configuration →</a></Panel>}</>}
 type AdminRole='HR_MANAGER'|'SUPER_ADMIN'|'ADMIN';
 const roleLabels:Record<AdminRole,string>={HR_MANAGER:'HR Manager',SUPER_ADMIN:'Super Admin',ADMIN:'Admin'};
 function adminRole(value:unknown):AdminRole{
@@ -356,13 +356,25 @@ function accountStatus(account:Row):string{
  if(explicit)return explicit;
  return first(account.approval_status)==='APPROVED'?'ACTIVE':first(account.approval_status)||'PENDING';
 }
-function canDeleteAdministrator(actorRole:AdminRole,targetRole:AdminRole){
+function canManageAdministrator(actorRole:AdminRole,targetRole:AdminRole){
  if(actorRole==='HR_MANAGER')return targetRole==='ADMIN'||targetRole==='SUPER_ADMIN';
  return actorRole==='SUPER_ADMIN'&&targetRole==='ADMIN';
 }
 
-export function AdminPermissionsPage(){const {profile,notify}=useAdmin();const {data:admins,reload,error:adminsError,loading:adminsLoading}=useResource<Row[]>('/admin/admins',[]);const {data:catalog}=useResource<Row[]>('/admin/permission-catalog',[]);const pending=useResource<Row[]>('/admin/applications/pending',[]);const [target,setTarget]=useState('');const grants=useResource<Row[]>(target?`/admin/admins/${target}/grants`:null,[]);const [draftKeys,setDraftKeys]=useState<string[]>([]);const [roleChoice,setRoleChoice]=useState<'ADMIN'|'SUPER_ADMIN'>('ADMIN');const [savingAccess,setSavingAccess]=useState(false);const [dirtyAccess,setDirtyAccess]=useState(false);const availableKeys=catalog.filter(p=>p.assignable_to_admin===true).map(p=>first(p.permission_key));const actorRole=adminRole(profile.role);useEffect(()=>{if(!dirtyAccess){setDraftKeys(grants.data.filter(x=>x.is_granted===true).map(x=>first(x.permission_key)));setRoleChoice('ADMIN');}},[target,grants.data,dirtyAccess]);
- async function decide(adminId:string,decision:'APPROVED'|'REJECTED'|'SUSPENDED'){
+export function AdminPermissionsPage(){
+ const {profile,notify}=useAdmin();
+ const {data:admins,reload,error:adminsError,loading:adminsLoading}=useResource<Row[]>('/admin/admins',[]);
+ const {data:catalog}=useResource<Row[]>('/admin/permission-catalog',[]);
+ const pending=useResource<Row[]>('/admin/applications/pending',[]);
+ const [target,setTarget]=useState('');
+ const grants=useResource<Row[]>(target?`/admin/admins/${target}/grants`:null,[]);
+ const [draftKeys,setDraftKeys]=useState<string[]>([]);
+ const [savingAccess,setSavingAccess]=useState(false);
+ const [dirtyAccess,setDirtyAccess]=useState(false);
+ const availableKeys=catalog.filter(p=>p.assignable_to_admin===true).map(p=>first(p.permission_key));
+ const actorRole=adminRole(profile.role);
+ useEffect(()=>{if(!dirtyAccess)setDraftKeys(grants.data.filter(x=>x.is_granted===true).map(x=>first(x.permission_key)));},[target,grants.data,dirtyAccess]);
+ async function decide(adminId:string,decision:'APPROVED'|'REJECTED'){
   const reason=decision==='APPROVED'?null:await adminPrompt(`Reason for ${decision.toLowerCase()} (saved with the decision)`, '', true);
   if(decision!=='APPROVED'&&(!reason||!reason.trim()))return;
   if(!await adminConfirm(`Confirm ${decision.toLowerCase()} for this account?`,'Admin access decision',decision!=='APPROVED'))return;
@@ -374,17 +386,27 @@ export function AdminPermissionsPage(){const {profile,notify}=useAdmin();const {
    setDirtyAccess(true);setDraftKeys(next);
  }
  async function saveAccess(){if(!target||savingAccess)return;
-   const isPromotion=roleChoice==='SUPER_ADMIN';
-   if(!await adminConfirm(isPromotion?'Promote this Admin to Super Admin with unrestricted access? This is a high-privilege permanent role change.':'Save the selected permissions for this Admin?', 'Confirm admin access',isPromotion))return;
+   if(!await adminConfirm('Save the selected permissions for this regular Admin? The account role will not change.', 'Confirm admin access'))return;
    setSavingAccess(true);
-   try{await put(`/admin/${target}/access`,{permission_keys:draftKeys,role:roleChoice},true);
-     setDirtyAccess(false);grants.reload();reload();notify(isPromotion?'Super Admin promotion saved.':'All selected permissions saved.');
+   try{await put(`/admin/${target}/access`,{permission_keys:draftKeys},true);
+     setDirtyAccess(false);grants.reload();reload();notify('All selected permissions saved.');
    }catch(e){notify(e instanceof Error?e.message:'Could not save permissions');}finally{setSavingAccess(false);}
+ }
+ async function changeAccountStatus(account:Row,nextStatus:'ACTIVE'|'SUSPENDED'|'DEACTIVATED'){
+  if(!canManageAdministrator(actorRole,adminRole(account.role)))return;
+  const reason=nextStatus==='ACTIVE'?null:await adminPrompt(`Reason for ${nextStatus.toLowerCase()} (saved with the account status)`, '', true);
+  if(nextStatus!=='ACTIVE'&&(!reason||!reason.trim()))return;
+  const action=nextStatus==='ACTIVE'?'reactivate':nextStatus==='SUSPENDED'?'suspend':'deactivate';
+  if(!await adminConfirm(`Confirm ${action} for this account?`,'Account status',nextStatus!=='ACTIVE'))return;
+  try{
+   await patch(`/admin/accounts/${first(account.id)}/status`,{account_status:nextStatus,reason:reason?.trim()||null},true);
+   reload();notify(`Administrator account ${nextStatus.toLowerCase()}.`);
+  }catch(e){notify(e instanceof Error?e.message:'Could not update account status');}
  }
  async function openAddAdmin(){
   const options=actorRole==='HR_MANAGER'
-   ?[{value:'HR_MANAGER',label:'HR Manager'},{value:'SUPER_ADMIN',label:'Super Admin'},{value:'ADMIN',label:'Admin'}]
-   :[{value:'SUPER_ADMIN',label:'Super Admin'},{value:'ADMIN',label:'Admin'}];
+   ?[{value:'SUPER_ADMIN',label:'Super Admin'},{value:'ADMIN',label:'Admin'}]
+   :[{value:'ADMIN',label:'Admin'}];
   const values=await adminValidatedFormDialog('Add Administrator',[
    {key:'full_name',label:'Full Name',required:true,minLength:2,maxLength:200,autocomplete:'name'},
    {key:'email',label:'Work Email',required:true,type:'email',maxLength:254,autocomplete:'email'},
@@ -402,27 +424,36 @@ export function AdminPermissionsPage(){const {profile,notify}=useAdmin();const {
   if(values)notify('Administrator creation is awaiting backend integration. No account was created.');
  }
  async function deleteAdministrator(account:Row){
-  if(!canDeleteAdministrator(actorRole,adminRole(account.role)))return;
+  if(!canManageAdministrator(actorRole,adminRole(account.role)))return;
   const name=first(account.full_name),email=first(account.email),role=roleLabels[adminRole(account.role)];
   const values=await adminValidatedFormDialog('Warning: Permanently Delete Administrator',[
    {key:'name',label:'Administrator name',value:name,readonly:true,section:'details'},
    {key:'email',label:'Administrator email',value:email,readonly:true,section:'details'},
    {key:'role',label:'Administrator role',value:role,readonly:true,section:'details'},
    {key:'confirmation_email',label:'Type the administrator email to confirm',required:true,autocomplete:'off',section:'confirmation'},
+   {key:'reason',label:'Reason for permanent deletion',required:true,minLength:1,maxLength:1000,multiline:true,section:'confirmation'},
   ],values=>{
    if(values.confirmation_email?.trim().toLowerCase()!==email.trim().toLowerCase())return 'Enter the exact administrator email to continue.';
+   if(!values.reason?.trim())return 'Enter a reason for permanent deletion.';
+   if(values.reason.trim().length>1000)return 'Reason must be 1000 characters or fewer.';
    return null;
   },{
    message:'This permanently removes account access, revokes permissions and removes personal account information. This action cannot be undone.',
    confirmLabel:'Permanently Delete',
    destructive:true,
-   confirmDisabled:current=>current.confirmation_email?.trim().toLowerCase()!==email.trim().toLowerCase(),
+   confirmDisabled:current=>current.confirmation_email?.trim().toLowerCase()!==email.trim().toLowerCase()||!current.reason?.trim(),
    confirmIcon:'delete',
   });
-  if(values)notify('Permanent deletion is awaiting backend integration. No account was changed.');
+  if(values){
+   try{
+    await api(`/admin/accounts/${first(account.id)}`,{method:'DELETE',body:JSON.stringify({reason:values.reason.trim()})},true);
+    if(target===first(account.id)){setTarget('');setDirtyAccess(false);setDraftKeys([]);}
+    reload();notify('Administrator permanently deleted.');
+   }catch(e){notify(e instanceof Error?e.message:'Permanent deletion failed.');}
+  }
  }
  const eligible=admins.filter(a=>a.role==='ADMIN'&&a.approval_status==='APPROVED');
- return <><PageHeader eyebrow="SUPER ADMIN / ACCESS CONTROL" title="Admin Configuration" description="Approve access requests, manage administrators and assign permissions. Super Admin retains full control." actions={(actorRole==='HR_MANAGER'||actorRole==='SUPER_ADMIN')?<button type="button" className="miih-admin-primary" onClick={()=>void openAddAdmin()}>＋ Add Admin</button>:undefined}/>
+ return <><PageHeader eyebrow="ADMIN MANAGER / ACCESS CONTROL" title="Admin Configuration" description="Approve access requests, manage administrator accounts and assign permissions. Manager roles have equal operational access; account-management authority follows the role hierarchy." actions={(actorRole==='HR_MANAGER'||actorRole==='SUPER_ADMIN')?<button type="button" className="miih-admin-primary" onClick={()=>void openAddAdmin()}>＋ Add Admin</button>:undefined}/>
  <Panel title={`Access requests awaiting approval (${pending.data.length})`} toolbar={<button className="miih-admin-outline" type="button" onClick={()=>{pending.reload();reload();}}>Refresh requests</button>}><ErrorMessage message={pending.error}/>{pending.loading?<Loading/>:pending.error?null:pending.data.length===0?<Empty message="No pending admin applications."/>:<DataTable rows={pending.data.map(p=>p as Row)} columns={[{key:'full_name',label:'Name'},{key:'email',label:'Email'},{key:'approval_status',label:'Status',render:v=><Badge value={v}/>},{key:'id',label:'Decision',render:v=><div className="miih-admin-row"><button className="miih-admin-outline" onClick={()=>decide(first(v),'APPROVED')}>Approve</button><button className="miih-admin-outline" onClick={()=>decide(first(v),'REJECTED')}>Reject</button></div>}]}/>}</Panel>
  <Panel title="Manage admin accounts"><ErrorMessage message={adminsError}/>{adminsLoading&&<Loading/>}<DataTable rows={admins} columns={[
   {key:'full_name',label:'Name'},
@@ -430,32 +461,30 @@ export function AdminPermissionsPage(){const {profile,notify}=useAdmin();const {
   {key:'role',label:'Role',render:v=><Badge value={roleLabels[adminRole(v)]}/>},
   {key:'approval_status',label:'Approval',render:v=><Badge value={v}/>},
   {key:'account_status',label:'Account status',render:(v,r)=><Badge value={v||accountStatus(r)}/>},
-  {key:'id',label:'Actions',render:(v,r)=>{
-   const role=adminRole(r.role),status=accountStatus(r);
+  {key:'id',label:'Actions',render:(_v,r)=>{
+   const role=adminRole(r.role),status=accountStatus(r),manageable=canManageAdministrator(actorRole,role);
    return <div className="miih-admin-row">
-    {role==='ADMIN'&&status==='ACTIVE'&&<button className="miih-admin-link" onClick={()=>decide(first(v),'SUSPENDED')}>Suspend</button>}
-    {status==='SUSPENDED'&&<button className="miih-admin-link" onClick={()=>decide(first(v),'APPROVED')}>Reactivate</button>}
-    {canDeleteAdministrator(actorRole,role)&&<button type="button" className="miih-admin-danger miih-admin-delete-icon" aria-label="Permanently Delete" title="Permanently Delete" onClick={()=>void deleteAdministrator(r)}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4.8c0-.44.36-.8.8-.8h4.4c.44 0 .8.36.8.8V7m-8.5 0 .75 12.1c.04.51.47.9.98.9h8.54c.51 0 .94-.39.98-.9L18.5 7M10 11v5m4-5v5" /></svg></button>}
+    {manageable&&status==='ACTIVE'&&<><button className="miih-admin-link" onClick={()=>void changeAccountStatus(r,'SUSPENDED')}>Suspend</button><button className="miih-admin-link" onClick={()=>void changeAccountStatus(r,'DEACTIVATED')}>Deactivate</button></>}
+    {manageable&&(status==='SUSPENDED'||status==='DEACTIVATED')&&<button className="miih-admin-link" disabled={r.approval_status!=='APPROVED'} title={r.approval_status!=='APPROVED'?'Only approved accounts can be reactivated.':undefined} onClick={()=>void changeAccountStatus(r,'ACTIVE')}>Reactivate</button>}
+    {manageable&&<button type="button" className="miih-admin-danger miih-admin-delete-icon" aria-label="Permanently Delete" title="Permanently Delete" onClick={()=>void deleteAdministrator(r)}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4.8c0-.44.36-.8.8-.8h4.4c.44 0 .8.36.8.8V7m-8.5 0 .75 12.1c.04.51.47.9.98.9h8.54c.51 0 .94-.39.98-.9L18.5 7M10 11v5m4-5v5" /></svg></button>}
    </div>;
   }},
  ]}/></Panel>
  <Panel title="Permission configuration"><label className="miih-admin-inline-label">Regular Admin <select value={target} onChange={e=>{setTarget(e.target.value);setDirtyAccess(false);}}><option value="">Select an approved Admin</option>{eligible.map(a=><option key={first(a.id)} value={first(a.id)}>{first(a.full_name)} ({first(a.email)})</option>)}</select></label>
- {target&&<><p className="miih-muted-admin">Choose the permissions, then confirm once. Nothing is saved until you click Confirm access.</p>
+ {target&&<><p className="miih-muted-admin">Choose permissions for this regular Admin. Saving permissions never changes the account role.</p>
  <div className="miih-admin-row"><button type="button" className="miih-admin-outline" onClick={()=>{setDirtyAccess(true);setDraftKeys([...availableKeys]);}}>Select all</button><button type="button" className="miih-admin-outline" onClick={()=>{setDirtyAccess(true);setDraftKeys([]);}}>Clear all</button><span>{draftKeys.length} of {availableKeys.length} selected</span></div>
- <div className="miih-admin-inline-label"><label>Role <select value={roleChoice} onChange={e=>{setDirtyAccess(true);setRoleChoice(e.target.value as 'ADMIN'|'SUPER_ADMIN');}}><option value="ADMIN">Regular Admin</option><option value="SUPER_ADMIN">Promote to Super Admin</option></select></label></div>
  <div className="miih-permission-matrix miih-permission-compact">{catalog.filter(p=>p.assignable_to_admin===true).map(p=>{const key=first(p.permission_key);return <label key={key}><input type="checkbox" checked={draftKeys.includes(key)} onChange={e=>toggleDraft(key,e.target.checked)}/><span><b>{first(p.display_name)}</b></span></label>})}</div>
- {roleChoice==='SUPER_ADMIN'&&<p className="miih-admin-error">Confirming will promote this account to Super Admin.</p>}
  <button type="button" className="miih-admin-primary" disabled={savingAccess||grants.loading} onClick={()=>void saveAccess()}>{savingAccess?'Saving…':'Confirm access & save permissions'}</button></>}
  </Panel><RazorpayAdminConfiguration/></>}
 
-/** Super Admin-only Razorpay configuration, inside Admin Configuration. */
+/** Manager-only Razorpay configuration, inside Admin Configuration. */
 function RazorpayAdminConfiguration(){
- const {superAdmin,notify}=useAdmin();
+ const {adminManager,notify}=useAdmin();
  const {data:editions}=useResource<Edition[]>('/admin/editions',[]);
  const [editionId,setEditionId]=useState('');
  const [paymentConfigOpen,setPaymentConfigOpen]=useState(false);
  useEffect(()=>{if(!editions.length)return;if(!editions.some(e=>e.id===editionId))setEditionId((editions.find(e=>e.edition_code==='MIIH_UPCOMING')||editions[0]).id);},[editions,editionId]);
- const payment=useResource<Row[]>(superAdmin&&editionId?`/admin/editions/${editionId}/payments/config`:null,[]);
+ const payment=useResource<Row[]>(adminManager&&editionId?`/admin/editions/${editionId}/payments/config`:null,[]);
  const [label,setLabel]=useState('Secure Your Spot - Pay Now');
  const nextPricingDraftId=useRef(0);
  const [teamSizePricing,setTeamSizePricing]=useState<PaymentPricingRuleDraft[]>(()=>DEFAULT_PAYMENT_PRICING.map(rule=>({...rule,draftId:++nextPricingDraftId.current})));
@@ -502,7 +531,7 @@ function RazorpayAdminConfiguration(){
    });
  }
  async function save(event:FormEvent){
-   event.preventDefault();if(!superAdmin||!editionId||saving)return;
+   event.preventDefault();if(!adminManager||!editionId||saving)return;
    const pricingError=!isTestEdition?paymentPricingError(sortedTeamSizePricing):null;
    if(pricingError){notify(pricingError);return;}
    if(!await adminConfirm(isTestEdition?'Save the private payment-free test configuration?':enabled?'Activate real Razorpay payments for this edition?':'Save the Razorpay URL without activating payments?', 'Confirm payment configuration'))return;
@@ -525,7 +554,7 @@ function RazorpayAdminConfiguration(){
    }catch(error){notify(error instanceof Error?error.message:'Unable to save Razorpay configuration');}
    finally{setSaving(false);}
  }
- if(!superAdmin)return null;
+ if(!adminManager)return null;
  const pricingError=!isTestEdition?paymentPricingError(sortedTeamSizePricing):null;
  const lastRule=sortedTeamSizePricing[sortedTeamSizePricing.length-1];
  return <div id="payment"><Panel title="Razorpay & payment configuration" toolbar={<button type="button" className="miih-admin-outline miih-payment-config-toggle" aria-expanded={paymentConfigOpen} onClick={()=>setPaymentConfigOpen(open=>!open)}>{paymentConfigOpen?'Hide':'Show'} configuration <span aria-hidden="true">{paymentConfigOpen?'▴':'▾'}</span></button>}>

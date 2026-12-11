@@ -88,7 +88,7 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
   const [proofUpload,setProofUpload]=useState<UploadState|undefined>();
   const [submitted,setSubmitted]=useState(false);
   const [submittedTeamId,setSubmittedTeamId]=useState('');
-  // The notice is configurable by Super Admin using published REGISTER / POPUP
+  // The notice is configurable by administrator managers using published REGISTER / POPUP
   // content revisions. Missing or unpublished revisions use professional defaults.
   const [noticeContent,setNoticeContent]=useState<Record<string,string>>({});
   useEffect(()=>{
@@ -418,7 +418,7 @@ export function TeamRegistrationDialog({open,onClose}:{open:boolean;onClose:()=>
     setBusy(true);setMessage('');
     try{
       const headers:Record<string,string>={'X-Registration-Token':draft.edit_token};
-      if(INTERNAL_TEST){const session=getSession();if(!session?.access_token)throw new Error('Sign in as Super Admin to download the test confirmation.');headers.Authorization='Bearer '+session.access_token;}
+      if(INTERNAL_TEST){const session=getSession();if(!session?.access_token)throw new Error('Sign in as an administrator manager to download the test confirmation.');headers.Authorization='Bearer '+session.access_token;}
       const response=await fetch(`${API_BASE}/registrations/${draft.id}/${kind}.pdf`,{headers});
       if(!response.ok){const detail=await response.json().catch(()=>null);throw new Error(typeof detail?.detail==='string'?detail.detail:'The document is not available yet.');}
       const blob=await response.blob();

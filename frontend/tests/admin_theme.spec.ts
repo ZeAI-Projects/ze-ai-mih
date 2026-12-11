@@ -45,8 +45,7 @@ test('admin routes render in both themes with isolated empty API responses', asy
       await expect(page.locator('.miih-admin-top-status')).toHaveCount(0);
       await expect(page.locator('.miih-sidebar-caption').first()).toHaveCSS('color', 'rgb(203, 183, 223)');
       if (route === 'form') {
-        await expect(page.getByRole('heading', { name: 'Sections', exact: true })).toBeVisible();
-        await expect(page.getByRole('heading', { name: 'Questions', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Questions & Sections', exact: true })).toBeVisible();
       }
       if (route === 'dashboard') {
         await expect(page.locator('.miih-stat-grid')).toContainText('Registered Teams');
@@ -189,6 +188,7 @@ test('permanent deletion dialog keeps controls visible and requires exact email'
   await expect(deleteButton).toBeDisabled();
   await expect(deleteButton.locator('svg')).toHaveAttribute('viewBox', '0 0 24 24');
   await dialog.getByLabel('Type the administrator email to confirm').fill('target@example.invalid');
+  await dialog.getByLabel('Reason for permanent deletion').fill('Account closure');
   await expect(deleteButton).toBeEnabled();
   await expect(dialog.locator('.miih-app-dialog-body')).toHaveCSS('overflow-y', 'auto');
 

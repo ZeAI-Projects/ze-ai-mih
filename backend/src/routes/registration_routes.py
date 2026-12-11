@@ -22,7 +22,7 @@ async def _protect_test_edition(db,request:Request,edition_code:str):
     header=request.headers.get('authorization','')
     scheme,_,token=header.partition(' ')
     if scheme.lower()!='bearer' or not token:
-        raise HTTPException(401,'Super Admin sign-in required for test registration')
+        raise HTTPException(401,'Administrator manager sign-in required for test registration')
     identity=await get_verified_identity(HTTPAuthorizationCredentials(scheme='Bearer',credentials=token))
     admin=await one(db,'''SELECT role,approval_status,account_status FROM public.admin_users
       WHERE auth_user_id=:uid''',{'uid':identity.user_id})

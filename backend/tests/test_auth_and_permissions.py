@@ -90,6 +90,36 @@ def test_hr_manager_has_implicit_full_permissions(monkeypatch):
     assert 'SITE_PUBLISH' in response.json()['data']['permissions']
 
 
+@pytest.mark.parametrize('role', ['HR_MANAGER', 'SUPER_ADMIN'])
+def test_both_manager_roles_pass_operational_manager_guard(role):
+    assert access_service.require_manager({'role': role}) is None
+
+
+def test_regular_admin_fails_operational_manager_guard():
+    with pytest.raises(HTTPException) as error:
+        access_service.require_manager({'role': 'ADMIN'})
+    assert error.value.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_manager_roles_receive_identical_active_permissions(monkeypatch):
+    active_permissions=['SITE_PUBLISH','ADMIN_PERMISSIONS_MANAGE','TEAMS_VIEW']
+    queries=[]
+    async def active_catalog(db,sql,params=None):
+        queries.append(str(sql))
+        return [{'permission_key':key} for key in active_permissions]
+    monkeypatch.setattr(access_service,'many',active_catalog)
+    role_permissions={}
+    for role in ('HR_MANAGER','SUPER_ADMIN'):
+        role_permissions[role]=await access_service.permissions(
+            object(),{'role':role,'id':uuid4()},
+        )
+    assert role_permissions['HR_MANAGER']==role_permissions['SUPER_ADMIN']
+    assert role_permissions['HR_MANAGER']==set(active_permissions)
+    assert len(queries)==2
+    assert all('admin_permission_assignments' not in query for query in queries)
+
+
 def test_regular_admin_only_sees_granted_permissions(monkeypatch):
     client = configure(monkeypatch, role='ADMIN', permissions=['SITE_PREVIEW'])
     response = client.get('/api/v1/admin/permissions')

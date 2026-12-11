@@ -118,6 +118,28 @@ async def test_status_updates_use_confirmed_rpc_actions(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('actor_role', 'target_role'),
+    [
+        ('HR_MANAGER', 'ADMIN'),
+        ('HR_MANAGER', 'SUPER_ADMIN'),
+        ('SUPER_ADMIN', 'ADMIN'),
+    ],
+)
+async def test_allowed_hierarchy_can_manage_account_status(
+        monkeypatch, actor_role, target_role):
+    repository = LifecycleRepository(make_target(role=target_role))
+    service = make_service(monkeypatch, repository, actor_role=actor_role)
+    result = await service.update_account_status(
+        identity(), TARGET_ID, 'SUSPENDED', 'Access review',
+    )
+    assert result['account_status'] == 'SUSPENDED'
+    assert repository.lifecycle_calls == [
+        (AUTH_USER_ID, TARGET_ID, 'SUSPEND', 'Access review'),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_status_update_requires_reason(monkeypatch):
     repository = LifecycleRepository(make_target())
     service = make_service(monkeypatch, repository)
@@ -150,6 +172,38 @@ async def test_delete_calls_rpc_then_deletes_auth_user(monkeypatch):
     ]
     assert deleted == [AUTH_USER_ID]
     assert result['account_status'] == 'DELETED'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ('actor_role', 'target_role'),
+    [
+        ('HR_MANAGER', 'ADMIN'),
+        ('HR_MANAGER', 'SUPER_ADMIN'),
+        ('SUPER_ADMIN', 'ADMIN'),
+    ],
+)
+async def test_allowed_hierarchy_can_permanently_delete(
+        monkeypatch, actor_role, target_role):
+    repository = LifecycleRepository(make_target(role=target_role))
+    service = make_service(monkeypatch, repository, actor_role=actor_role)
+    deleted = []
+
+    async def delete_user(user_id):
+        deleted.append(user_id)
+
+    monkeypatch.setattr(
+        'src.service.admin_management_service.delete_auth_user',
+        delete_user,
+    )
+    result = await service.delete_account(
+        identity(), TARGET_ID, 'Account closure',
+    )
+    assert result['account_status'] == 'DELETED'
+    assert repository.lifecycle_calls == [
+        (AUTH_USER_ID, TARGET_ID, 'DELETE', 'Account closure'),
+    ]
+    assert deleted == [AUTH_USER_ID]
 
 
 @pytest.mark.asyncio
@@ -227,6 +281,26 @@ async def test_management_hierarchy_rejects_unsupported_actor_target(
         await service.delete_account(identity(), TARGET_ID, 'Account closed')
     assert error.value.status_code == 403
     assert repository.lifecycle_calls == []
+
+
+@pytest.mark.parametrize(
+    ('actor_role','target_role','allowed'),
+    [
+        ('HR_MANAGER','SUPER_ADMIN',True),
+        ('HR_MANAGER','ADMIN',True),
+        ('HR_MANAGER','HR_MANAGER',False),
+        ('SUPER_ADMIN','ADMIN',True),
+        ('SUPER_ADMIN','SUPER_ADMIN',False),
+        ('SUPER_ADMIN','HR_MANAGER',False),
+        ('ADMIN','ADMIN',False),
+        ('ADMIN','SUPER_ADMIN',False),
+        ('ADMIN','HR_MANAGER',False),
+    ],
+)
+def test_admin_management_role_hierarchy(actor_role,target_role,allowed):
+    actor=FakeAdmin(ACTOR_ID,actor_role)
+    target={'id':TARGET_ID,'role':target_role}
+    assert AdminManagementService._can_manage(actor,target) is allowed
 
 
 @pytest.mark.asyncio

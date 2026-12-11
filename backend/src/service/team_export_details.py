@@ -1,8 +1,8 @@
 """Full-fidelity admin Team export; never query private records without authorization.
 
 A spreadsheet consists of one row per registration, a row per team member,
-all recorded form answers, and (for Super Admins) payment evidence.  Drafts
-are kept distinct from submitted registrations; blanks are never imputed.
+all recorded form answers, and payment evidence for administrator managers.
+Drafts are kept distinct from submitted registrations; blanks are never imputed.
 """
 from __future__ import annotations
 

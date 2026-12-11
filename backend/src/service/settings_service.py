@@ -34,7 +34,7 @@ async def publish_edition(db,admin,eid,open_registration:bool):
     if not edition:raise HTTPException(404,'Edition not found')
     if open_registration:
         # Registration status must never implicitly publish an admin-created draft.
-        # Super Admin chooses the exact version via POST /forms/versions/{id}/publish.
+        # An administrator manager chooses the exact version via POST /forms/versions/{id}/publish.
         readiness = await edition_readiness(db,admin,eid)
         # These two items are set by the same atomic publish operation.
         blockers = [c['label'] for c in readiness['checks']
