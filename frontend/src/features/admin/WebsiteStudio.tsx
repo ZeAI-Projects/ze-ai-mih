@@ -28,7 +28,7 @@ function cssPath(element:Element):string {
 
 /** An integrated preview-and-editing workspace. Uses the existing CMS APIs; no demo content. */
 export function WebsiteStudio({initialPage}:{initialPage?:'GALLERY'}){
-  const {can,superAdmin,notify}=useAdmin();
+  const {can,adminManager,notify}=useAdmin();
   const [page,setPage]=useState(initialPage||'HOME');
   const [screen,setScreen]=useState<'desktop'|'mobile'>('desktop');
   const [draftMode,setDraftMode]=useState(true);
@@ -131,7 +131,7 @@ export function WebsiteStudio({initialPage}:{initialPage?:'GALLERY'}){
     finally{setBusy(false);}
   }
   async function publish(){
-    if(!current?.revision_id||current.status!=='DRAFT'||!superAdmin)return;
+    if(!current?.revision_id||current.status!=='DRAFT'||!adminManager)return;
     setBusy(true);
     try{
       await post(`/admin/cms/revisions/${current.revision_id}/publish`,{},true);
@@ -206,7 +206,7 @@ export function WebsiteStudio({initialPage}:{initialPage?:'GALLERY'}){
             {!effectiveSelector&&<p className="miih-studio-help">This item needs a visible page element. Select the item on the preview before publishing.</p>}
             {effectiveSelector&&<p className="miih-studio-help">{targetInPreview?'✓ Connected to the website preview':'Placement saved; verify the element in the website preview before publishing.'}</p>}
             <button className="miih-admin-primary" type="submit" disabled={!canEdit||busy}>{busy?'Saving…':'Save Draft'}</button>
-            {superAdmin&&current?.status==='DRAFT'&&<button className="miih-admin-outline" type="button" disabled={busy||!effectiveSelector||!targetInPreview} onClick={publish}>Publish to website</button>}
+            {adminManager&&current?.status==='DRAFT'&&<button className="miih-admin-outline" type="button" disabled={busy||!effectiveSelector||!targetInPreview} onClick={publish}>Publish to website</button>}
           </form>}
         </div>
       </aside>

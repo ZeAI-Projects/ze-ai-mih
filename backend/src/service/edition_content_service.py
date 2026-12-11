@@ -1,14 +1,14 @@
 import json
 from fastapi import HTTPException
 from src.repository.query_utils import many,one
-from src.service.access_service import require,require_super
+from src.service.access_service import require,require_manager
 from src.service.admin_activity import record
 
 async def safe_to_edit(db,admin,eid):
     await require(db,admin,'EVENT_EDIT')
     edition=await one(db,'''SELECT id,is_published FROM public.hackathon_editions WHERE id=:id''',{'id':eid})
     if not edition:raise HTTPException(404,'Edition not found')
-    if edition['is_published']:require_super(admin)
+    if edition['is_published']:require_manager(admin)
 
 async def blocks(db,admin,eid):
     await require(db,admin,'EVENT_VIEW')

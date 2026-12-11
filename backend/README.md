@@ -6,7 +6,7 @@ This package **replaces Modules 01 and 02 plus the remaining backend modules**. 
 
 - Built for the existing **28-table Supabase schema** (migrations 01–09, including 165 CMS slots).
 - The 12 domains and 35 registration questions remain in the database; no schema resets.
-- Automated local tests cover routes, Super Admin safeguards, placeholder payment links, token checks, formatting, and existing Module 02 functionality. **They do not test your live Supabase account**. A real, isolated integration test is mandatory before deployment.
+- Automated local tests cover routes, administrator-manager safeguards, lifecycle orchestration, placeholder payment links, token checks, formatting, and existing Module 02 functionality. **They do not test your live Supabase account**. A real, isolated integration test is mandatory before deployment.
 - Existing registration edition/form/payment config starts **unpublished/inactive**. No public registrations can be submitted until the real Razorpay URL, fee, published form, and published/open edition are configured.
 - Never put a service-role key or PostgreSQL password in React or Git. Keep backend `.env` local and deploy secrets only to a protected backend host.
 
@@ -39,7 +39,7 @@ FRONTEND_ORIGINS=http://localhost:4173,http://localhost:5173
 SUPABASE_SERVICE_ROLE_KEY=YOUR_BACKEND_ONLY_SECRET_KEY
 ```
 
-`SUPABASE_SERVICE_ROLE_KEY` is an additional server-only secret required for file uploads and signed URLs. It is the **secret/service-role key for the same MIIH project**, not the publishable browser key. The backend never returns this key. Treat it as fully privileged. If you do not want to introduce that key yet, all non-upload endpoints can still be developed, but file uploads and exports will return a configuration error.
+`SUPABASE_SERVICE_ROLE_KEY` is an additional server-only secret required for file uploads, signed URLs, and Supabase Auth Admin deletion. It is the **secret/service-role key for the same MIIH project**, not the publishable browser key. The backend never returns this key. Treat it as fully privileged. `SUPABASE_SECRET_KEY` may be used instead when the project provides the newer secret-key format.
 
 For Vercel: the React frontend can be hosted there; the FastAPI backend **must be deployed separately** or via a consciously configured Python runtime, not through `npm run dev`. Add the actual HTTPS frontend URL to `FRONTEND_ORIGINS` when deployed.
 
@@ -60,11 +60,11 @@ Set the health check path to `/health`. Do not use `gunicorn your_application.ws
 - The configured button label defaults to **Secure Your Spot - Pay Now**.
 - The dummy URL is `https://example.com/miih-payment-placeholder`. It is **not** a working Razorpay payment page.
 - The public configuration endpoint returns `payment_enabled: false`, `payment_url: null`, and a `placeholder_url`. The registration UI must render **Pay Now as disabled / Coming Soon**, not redirect to the dummy URL.
-- Only the **approved Super Admin** can call `POST /api/v1/admin/editions/{edition_id}/payments/config` to save a new version of the Razorpay URL and payment fee, and activate it later.
+- Only an **approved active HR Manager or Super Admin** can call `POST /api/v1/admin/editions/{edition_id}/payments/config` to save a new version of the Razorpay URL and payment fee, and activate it later.
 - Payment configuration stores sorted `min_members` thresholds with a fee and Razorpay URL per rule. Each rule applies through one member below the next threshold; the final rule is open-ended. The backend selects the highest threshold not exceeding the saved team size and records that rule's fee. Legacy JSON rules are normalized by preserving their thresholds, fees, and URLs while ignoring their old upper-bound fields; single-fee configurations become one rule starting at one member. No database migration is needed for this JSON shape change.
 - Valid active payment URLs must use HTTPS and recognized Razorpay hostnames (`rzp.io`, `rzp.link`, or `razorpay.com` subdomains).
 - The original payment URL/amount referenced by submitted registrations is never edited in place; a new `payment_settings` version is created instead.
-- A screenshot/transaction ID creates a **PENDING** payment submission. Only Super Admin can manually verify it. **No live payment integration, webhook, automatic transfer, or claim of paid status** is implemented.
+- A screenshot/transaction ID creates a **PENDING** payment submission. Only an HR Manager or Super Admin can manually verify it. **No live payment integration, webhook, automatic transfer, or claim of paid status** is implemented.
 
 **Optional SQL** (not automatically run): `sql/11_OPTIONAL_STORE_DUMMY_PAYMENT_URL.sql` stores the dummy link in the *existing inactive* configuration **only if the URL is currently NULL**. This does not activate payments. You can skip it: the application has the same safe placeholder fallback.
 
@@ -78,27 +78,27 @@ Set the health check path to `/health`. Do not use `gunicorn your_application.ws
 | --- | --- | --- |
 | Authentication | `POST /auth/signup`, `POST /auth/login`, `POST /auth/refresh` | Public; Supabase Auth processes passwords |
 | Admin applications | `POST /admin/apply`, `GET /admin/application-status` | Logged-in Supabase identity |
-| Admin management | `GET /admin/me`, `GET /admin/permissions`, `GET /admin/applications/pending`, `PATCH /admin/applications/{id}`, `PUT /admin/{id}/permissions/{key}` | Approved admin / Super Admin |
+| Admin management | `GET /admin/me`, `GET /admin/permissions`, `GET /admin/accounts`, `GET /admin/applications/pending`, `PATCH /admin/applications/{id}`, `PUT /admin/{id}/permissions/{key}`, `PUT /admin/{id}/access`, `PATCH /admin/accounts/{id}/status`, `DELETE /admin/accounts/{id}` | Approved active Admin / manager roles as permitted |
 | Admin profile | `PATCH /auth/admin/profile` | Approved admin |
-| Permission configuration | `GET /admin/permission-catalog`, `GET /admin/admins`, `GET /admin/admins/{id}/grants` | Super Admin |
+| Permission configuration | `GET /admin/permission-catalog`, `GET /admin/admins`, `GET /admin/admins/{id}/grants` | HR Manager / Super Admin |
 | Home dashboard | `GET /admin/dashboard` | `DASHBOARD_VIEW` |
 | Teams | `GET /admin/teams`, `GET /admin/teams/{id}`, `PATCH /admin/teams/{id}/review` | `TEAMS_VIEW` / `REGISTRATION_REVIEW` |
 | Participants | `GET /admin/participants`, `GET /admin/participants/{id}` | `PARTICIPANTS_VIEW` |
-| Revenue | `GET /admin/revenue`, `PATCH /admin/revenue/payments/{id}` | Super Admin |
+| Revenue | `GET /admin/revenue`, `PATCH /admin/revenue/payments/{id}` | HR Manager / Super Admin |
 | Statistics | `GET /admin/statistics` | `STATISTICS_VIEW` |
-| History | `GET /admin/history`, `GET /admin/audit-logs` | `HISTORY_VIEW` / Super Admin |
-| Editions/settings | `GET /admin/editions`, `PATCH /admin/editions/{id}`, `POST /admin/editions/{id}/publish` | Event permissions; publish Super Admin |
+| History | `GET /admin/history`, `GET /admin/audit-logs` | `HISTORY_VIEW` / HR Manager / Super Admin |
+| Editions/settings | `GET /admin/editions`, `PATCH /admin/editions/{id}`, `POST /admin/editions/{id}/publish` | Event permissions; publish manager |
 | Domains | `GET /admin/editions/{id}/domains`, `PATCH /admin/editions/{id}/domains/{domain_id}?enabled=...` | Domain permissions |
-| Pay Now configuration | `GET/POST /admin/editions/{id}/payments/config` | **Super Admin exclusively** |
+| Pay Now configuration | `GET/POST /admin/editions/{id}/payments/config` | HR Manager / Super Admin |
 | Form versions | `GET /admin/forms/editions/{id}/versions`, `GET /admin/forms/versions/{version_id}`, `POST /admin/forms/editions/{id}/clone` | Form permissions |
 | Edit questions/options | `PATCH /admin/forms/questions/{id}`, `POST /admin/forms/sections/{id}/questions`, `PUT /admin/forms/questions/{id}/options` | `FORM_EDIT`, draft versions only |
-| Publish form | `POST /admin/forms/versions/{id}/publish` | Super Admin |
+| Publish form | `POST /admin/forms/versions/{id}/publish` | HR Manager / Super Admin |
 | CMS editor | `GET /admin/cms/slots`, `POST /admin/cms/slots/{id}/revisions`, `POST /admin/cms/upload` | Content/Gallery edit |
 | CMS preview | `GET /admin/cms/preview/{page_key}` | `SITE_PREVIEW` |
-| CMS publish | `POST /admin/cms/revisions/{id}/publish` | Super Admin |
+| CMS publish | `POST /admin/cms/revisions/{id}/publish` | HR Manager / Super Admin |
 | Event content and highlights | `GET/PUT /admin/editions/{id}/blocks`, `GET/POST /admin/editions/{id}/highlights` | Event/History permissions |
-| Exports | `POST /admin/exports`, `GET /admin/exports/history`, `GET/POST /admin/export-presets` | Export plus dataset permission; revenue Super Admin |
-| Download private admin assets | `GET /admin/files/{asset_id}/signed-url` | Super Admin for private records |
+| Exports | `POST /admin/exports`, `GET /admin/exports/history`, `GET/POST /admin/export-presets` | Export plus dataset permission; revenue manager |
+| Download private admin assets | `GET /admin/files/{asset_id}/signed-url` | HR Manager / Super Admin for private records |
 | Public edition and CMS | `GET /public/editions`, `GET /public/editions/{code}/registration-config`, `GET /public/site-content/{page_key}` | Public |
 | Team leader draft | `POST /registrations/{code}/start` | Public while registration open |
 | Team draft updates | `GET /registrations/{id}`, `PUT /registrations/{id}/team`, `PUT /registrations/{id}/answers` | Secret `X-Registration-Token` header |
@@ -114,7 +114,7 @@ Set the health check path to `/health`. Do not use `gunicorn your_application.ws
 2. Team leader creates a draft (receives a long random secret token). Leader enters the team and **four total members by default**, including themselves. The size limits are configurable in `hackathon_editions`.
 3. Dynamic answers are saved with the form version and question IDs. Member names/emails/phones and team/domain fields are mirrored to answer rows so the user doesn't enter them twice.
 4. Participant photos and documents upload to `miih-registration-private`. A private **Storage path** is retained in PostgreSQL, not a publicly usable URL.
-5. Once Super Admin enables real payment, Pay Now opens the genuine Razorpay link; the leader uploads a screenshot and transaction ID; payment remains `PENDING` until verified.
+5. Once an HR Manager or Super Admin enables real payment, Pay Now opens the genuine Razorpay link; the leader uploads a screenshot and transaction ID; payment remains `PENDING` until verified.
 6. The final submit control should call `/validation` and stay disabled while required fields are invalid; `/submit` revalidates everything in PostgreSQL so browser bypasses fail.
 7. Question 25 remains an editable **Boolean** Yes/No field. Investor pitch details are conditionally required when selected.
 
@@ -138,7 +138,7 @@ backend/
 
 ## Integration testing required before deployment
 
-1. Sign in with actual Supabase Auth Super Admin; ensure only they can configure Pay Now, approve admins, grant permissions and publish content.
+1. Sign in with an actual Supabase Auth HR Manager or Super Admin; ensure the role hierarchy controls account management while both manager roles can configure Pay Now and publish content.
 2. Sign in with a second regular Admin and with a pending Admin; check all 24 permission definitions against backend routes and **real Supabase RLS**.
 3. Test team registration on an unpublished edition (must reject), then on a separate published test edition with a test payment link and no financial activity; verify all 35 questions and 4 members.
 4. Check storage MIME and maximum sizes with actual Supabase project; video requires the optional Storage setting change.

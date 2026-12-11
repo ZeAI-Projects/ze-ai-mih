@@ -45,8 +45,7 @@ test('admin routes render in both themes with isolated empty API responses', asy
       await expect(page.locator('.miih-admin-top-status')).toHaveCount(0);
       await expect(page.locator('.miih-sidebar-caption').first()).toHaveCSS('color', 'rgb(203, 183, 223)');
       if (route === 'form') {
-        await expect(page.getByRole('heading', { name: 'Sections', exact: true })).toBeVisible();
-        await expect(page.getByRole('heading', { name: 'Questions', exact: true })).toBeVisible();
+        await expect(page.getByRole('heading', { name: 'Questions & Sections', exact: true })).toBeVisible();
       }
       if (route === 'dashboard') {
         await expect(page.locator('.miih-stat-grid')).toContainText('Registered Teams');
@@ -113,6 +112,7 @@ test('admin branding stays fully visible at tablet width in both themes', async 
     sessionStorage.setItem('miih.admin.session', JSON.stringify({ access_token: 'ui-test-only' }));
     localStorage.setItem('miih.admin.theme', 'light');
   });
+
   await page.route('**/api/v1/**', route => {
     const path = new URL(route.request().url()).pathname;
     const payload = path.endsWith('/admin/me')
@@ -148,5 +148,58 @@ test('admin branding stays fully visible at tablet width in both themes', async 
     expect(bounds.india.right).toBeLessThanOrEqual(bounds.workspace.left);
     expect(bounds.workspace.right).toBeLessThanOrEqual(bounds.themeButton.left);
     if (theme === 'light') await page.getByRole('button', { name: 'Switch to dark mode' }).click();
+  }
+});
+
+test('permanent deletion dialog keeps controls visible and requires exact email', async ({ page }, info) => {
+  await page.setViewportSize(
+    info.project.name === 'mobile'
+      ? { width: 390, height: 600 }
+      : { width: 1440, height: 900 },
+  );
+  await page.addInitScript(() => {
+    sessionStorage.setItem('miih.admin.session', JSON.stringify({ access_token: 'ui-test-only' }));
+    localStorage.setItem('miih.admin.theme', 'dark');
+  });
+  await page.route('**/api/v1/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    const payload = path.endsWith('/admin/me')
+      ? { id: 'ui-test', full_name: 'UI Test', email: 'test@example.invalid', role: 'HR_MANAGER', approval_status: 'APPROVED', account_status: 'ACTIVE' }
+      : path.endsWith('/admin/permissions')
+        ? { role: 'HR_MANAGER', permissions: [] }
+        : path.endsWith('/admin/admins')
+          ? [{ id: 'target-admin', full_name: 'Target Admin', email: 'target@example.invalid', role: 'ADMIN', approval_status: 'APPROVED', account_status: 'ACTIVE' }]
+          : [];
+    return route.fulfill({ json: payload });
+  });
+
+  await page.goto('/admin/admins');
+  const tableDeleteButton = page.getByRole('button', { name: 'Permanently Delete' });
+  await expect(tableDeleteButton).toHaveAttribute('title', 'Permanently Delete');
+  await expect(tableDeleteButton.locator('svg')).toHaveAttribute('viewBox', '0 0 24 24');
+  await expect(tableDeleteButton).toHaveText('');
+  await tableDeleteButton.click();
+
+  const dialog = page.locator('.miih-app-dialog-delete');
+  const deleteButton = dialog.getByRole('button', { name: 'Permanently Delete' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('.miih-app-dialog-field-details input')).toHaveCount(3);
+  await expect(dialog.locator('.miih-app-dialog-field-details input').first()).toHaveAttribute('readonly', '');
+  await expect(deleteButton).toBeDisabled();
+  await expect(deleteButton.locator('svg')).toHaveAttribute('viewBox', '0 0 24 24');
+  await dialog.getByLabel('Type the administrator email to confirm').fill('target@example.invalid');
+  await dialog.getByLabel('Reason for permanent deletion').fill('Account closure');
+  await expect(deleteButton).toBeEnabled();
+  await expect(dialog.locator('.miih-app-dialog-body')).toHaveCSS('overflow-y', 'auto');
+
+  const footer = await dialog.locator('.miih-app-dialog-actions').boundingBox();
+  const viewport = page.viewportSize();
+  expect(footer).not.toBeNull();
+  expect(viewport).not.toBeNull();
+  if (footer && viewport) {
+    expect(footer.x).toBeGreaterThanOrEqual(0);
+    expect(footer.y).toBeGreaterThanOrEqual(0);
+    expect(footer.x + footer.width).toBeLessThanOrEqual(viewport.width);
+    expect(footer.y + footer.height).toBeLessThanOrEqual(viewport.height);
   }
 });

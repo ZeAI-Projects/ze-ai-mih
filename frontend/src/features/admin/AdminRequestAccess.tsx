@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, post, ApiError, type Session } from '@/lib/miihApi';
+import { Icon } from '@/components/ui/Icon';
 import './styles/admin.css';
 
 type Application = { approval_status: string };
@@ -36,7 +37,7 @@ function saveDraft(draft: Draft | null) {
 
 /**
  * A staff applicant uses a short-lived login token ONLY for /admin/apply.
- * This never replaces an existing Super Admin session in the same browser.
+ * This never replaces an existing administrator manager session in the same browser.
  */
 export function AdminRequestAccessPage() {
   const [initialDraft] = useState(readDraft);
@@ -49,6 +50,8 @@ export function AdminRequestAccessPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
+  const [confirmVisible, setConfirmVisible] = useState(false);
 
   useEffect(() => {
     if (stage === 'done') return;
@@ -119,7 +122,7 @@ export function AdminRequestAccessPage() {
           setStage('done');
           saveDraft(null);
           setMessage(nextStatus === 'PENDING'
-            ? 'Your access request is submitted and is awaiting Super Admin approval.'
+            ? 'Your access request is submitted and is awaiting administrator manager approval.'
             : `Application status: ${nextStatus}.`);
         } catch (signInError) {
           setStage('complete');
@@ -135,7 +138,7 @@ export function AdminRequestAccessPage() {
         setStage('done');
         saveDraft(null);
         setMessage(nextStatus === 'PENDING'
-          ? 'Your application has been submitted. The Super Admin can now see it in Admin Configuration.'
+          ? 'Your application has been submitted. An administrator manager can now see it in Admin Configuration.'
           : `Your existing application status is ${nextStatus}.`);
       }
       setPassword('');
@@ -170,17 +173,17 @@ export function AdminRequestAccessPage() {
         <p className="miih-access-intro">
           {stage === 'done'
             ? 'Your request and account status are shown below.'
-            : 'Create an account, confirm your email when required, and submit your name for Super Admin review. Creating an account alone does not submit the application.'}
+            : 'Create an account, confirm your email when required, and submit your name for administrator manager review. Creating an account alone does not submit the application.'}
         </p>
         {message && <div className="miih-admin-good" role="status">{message}</div>}
         {stage === 'done' ? (
           <div className="miih-admin-callout" role="status">
             <strong>{status === 'PENDING' ? 'Awaiting approval' : `Status: ${status}`}</strong>
             <p>{status === 'PENDING'
-              ? 'The Super Admin can review this request under Admin Configuration. You will not receive admin access until approved.'
+              ? 'An administrator manager can review this request under Admin Configuration. You will not receive admin access until approved.'
               : status === 'APPROVED'
                 ? 'You can sign in to the admin dashboard.'
-                : 'Check with your Super Admin before attempting another request.'}</p>
+                : 'Check with an administrator manager before attempting another request.'}</p>
           </div>
         ) : (
           <>
@@ -191,20 +194,32 @@ export function AdminRequestAccessPage() {
               </div>
             )}
             <form onSubmit={submit} className="miih-access-form">
-              <label>Full name
-                <input required minLength={2} maxLength={200} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
-              </label>
-              <label>Work email
-                <input required type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@zeaisoft.com" />
-              </label>
-              <label>{stage === 'create' ? 'Create password' : 'Account password'}
-                <input required type="password" autoComplete={stage === 'create' ? 'new-password' : 'current-password'} minLength={8} value={password} onChange={e => setPassword(e.target.value)} />
-              </label>
-              {stage === 'create' && (
-                <label>Confirm password
-                  <input required type="password" autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} />
+              <div className="miih-access-field-grid">
+                <label>Full name
+                  <input required minLength={2} maxLength={200} autoComplete="name" value={name} onChange={e => setName(e.target.value)} />
                 </label>
-              )}
+                <label>Work email
+                  <input required type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@zeaisoft.com" />
+                </label>
+                <label>{stage === 'create' ? 'Create password' : 'Account password'}
+                  <div className="miih-access-password">
+                    <input required type={passwordVisible ? 'text' : 'password'} autoComplete={stage === 'create' ? 'new-password' : 'current-password'} minLength={8} value={password} onChange={e => setPassword(e.target.value)} />
+                    <button type="button" aria-label={`${passwordVisible ? 'Hide' : 'Show'} ${stage === 'create' ? 'password' : 'account password'}`} aria-pressed={passwordVisible} onClick={() => setPasswordVisible(visible => !visible)}>
+                      <Icon name={passwordVisible ? 'eyeOff' : 'eye'} />
+                    </button>
+                  </div>
+                </label>
+                {stage === 'create' && (
+                  <label>Confirm password
+                    <div className="miih-access-password">
+                      <input required type={confirmVisible ? 'text' : 'password'} autoComplete="new-password" minLength={8} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} />
+                      <button type="button" aria-label={`${confirmVisible ? 'Hide' : 'Show'} confirmed password`} aria-pressed={confirmVisible} onClick={() => setConfirmVisible(visible => !visible)}>
+                        <Icon name={confirmVisible ? 'eyeOff' : 'eye'} />
+                      </button>
+                    </div>
+                  </label>
+                )}
+              </div>
               {error && <p className="miih-admin-error" role="alert">{error}</p>}
               <button className="miih-admin-primary" disabled={busy} type="submit">
                 {busy ? 'Please wait…' : stage === 'create' ? 'Create account and request access' : 'Sign in & submit approval request'}
@@ -218,7 +233,7 @@ export function AdminRequestAccessPage() {
           </>
         )}
         <a className="miih-admin-outline" href="/admin/login">Go to Admin sign in</a>
-        <div className="miih-access-steps"><span>1 · Create account</span><span>2 · Submit request</span><span>3 · Super Admin approval</span></div>
+        <div className="miih-access-steps"><span>1 · Create account</span><span>2 · Submit request</span><span>3 · Manager approval</span></div>
       </div>
     </div>
   );

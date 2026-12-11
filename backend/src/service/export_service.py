@@ -9,7 +9,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 from openpyxl.utils import get_column_letter
 from src.repository.query_utils import many,one
-from src.service.access_service import require, require_super
+from src.service.access_service import MANAGER_ROLES, require, require_manager
 from src.service.storage_service import upload, EXPORT,signed_url
 from src.service import team_export_details as team_details
 
@@ -141,7 +141,7 @@ def render_csv(columns,records):
 async def run_export(db,admin,payload):
     await require(db,admin,'EXPORT_CREATE')
     permission,sql=DATASETS[payload.dataset]
-    if payload.dataset=='PAYMENTS':require_super(admin)
+    if payload.dataset=='PAYMENTS':require_manager(admin)
     elif payload.dataset=='TEAMS':await require(db,admin,permission,'PARTICIPANTS_VIEW')
     else:await require(db,admin,permission)
     if payload.file_format=='JSON' and payload.dataset!='TEAMS':
@@ -161,15 +161,15 @@ async def run_export(db,admin,payload):
     if not columns:raise HTTPException(422,'Select one or more columns')
     if payload.dataset == 'TEAMS':
         members, answers, consents, evidence = await team_details.fetch_team_details(
-            db, records, payments=admin['role']=='SUPER_ADMIN')
+            db, records, payments=admin['role'] in MANAGER_ROLES)
         members = team_details.assemble_member_referral_codes(members,answers)
         expanded = team_details.assemble_teams(records,members,answers)
         answers = team_details.assemble_answers(answers)
         if payload.file_format=='JSON':
-            raw=team_details.render_team_json(expanded,members,answers,consents,evidence,super_admin=admin['role']=='SUPER_ADMIN')
+            raw=team_details.render_team_json(expanded,members,answers,consents,evidence,super_admin=admin['role'] in MANAGER_ROLES)
         elif payload.file_format=='XLSX':
             raw=team_details.render_team_workbook(expanded,members,answers,consents,evidence,columns,
-                safe_cell,super_admin=admin['role']=='SUPER_ADMIN')
+                safe_cell,super_admin=admin['role'] in MANAGER_ROLES)
         else:
             flat_cols,flat_rows=team_details.csv_flatten(expanded,answers,consents,columns)
             raw=render_csv(flat_cols,flat_rows)
@@ -207,7 +207,7 @@ async def run_export(db,admin,payload):
 
 async def history(db,admin):
     await require(db,admin,'EXPORT_VIEW')
-    where='' if admin['role']=='SUPER_ADMIN' else 'WHERE r.requested_by_admin_id=:actor'
+    where='' if admin['role'] in MANAGER_ROLES else 'WHERE r.requested_by_admin_id=:actor'
     return await many(db,'''SELECT r.id,r.dataset,r.file_format,r.row_count,r.status,
       r.requested_at,r.completed_at,r.selected_columns,r.applied_filters
       FROM public.export_runs r '''+where+' ORDER BY requested_at DESC LIMIT 100',{'actor':admin['id']})
@@ -218,7 +218,7 @@ async def download_direct(db, admin, payload):
     await require(db, admin, 'EXPORT_CREATE')
     permission, sql = DATASETS[payload.dataset]
     if payload.dataset == 'PAYMENTS':
-        require_super(admin)
+        require_manager(admin)
     elif payload.dataset == 'TEAMS':
         await require(db, admin, permission, 'PARTICIPANTS_VIEW')
     else:
@@ -240,15 +240,15 @@ async def download_direct(db, admin, payload):
         raise HTTPException(422, 'Requested columns are not available')
     if payload.dataset=='TEAMS':
         members, answers, consents, evidence = await team_details.fetch_team_details(
-            db,records,payments=admin['role']=='SUPER_ADMIN')
+            db,records,payments=admin['role'] in MANAGER_ROLES)
         members=team_details.assemble_member_referral_codes(members,answers)
         expanded=team_details.assemble_teams(records,members,answers)
         answers=team_details.assemble_answers(answers)
         if payload.file_format=='JSON':
-            raw=team_details.render_team_json(expanded,members,answers,consents,evidence,super_admin=admin['role']=='SUPER_ADMIN')
+            raw=team_details.render_team_json(expanded,members,answers,consents,evidence,super_admin=admin['role'] in MANAGER_ROLES)
         elif payload.file_format=='XLSX':
             raw=team_details.render_team_workbook(expanded,members,answers,consents,evidence,
-                columns,safe_cell,super_admin=admin['role']=='SUPER_ADMIN')
+                columns,safe_cell,super_admin=admin['role'] in MANAGER_ROLES)
         else:
             flat_cols,flat_rows=team_details.csv_flatten(expanded,answers,consents,columns)
             raw=render_csv(flat_cols,flat_rows)

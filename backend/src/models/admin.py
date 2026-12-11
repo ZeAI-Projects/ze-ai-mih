@@ -14,11 +14,23 @@ class AdminUser(Base):
     __table_args__ = {'schema': 'public'}
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
-    auth_user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    auth_user_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     email: Mapped[str] = mapped_column(String(254), nullable=False)
     role: Mapped[str] = mapped_column(String(30), nullable=False)
     approval_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    account_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    account_status_changed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    account_status_changed_by: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey('public.admin_users.id'),
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by: Mapped[UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey('public.admin_users.id'),
+    )
+    deletion_reason: Mapped[str | None] = mapped_column(String(1000))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 

@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import SQLAlchemyError
 from database import get_db_session
 from src.repository.query_utils import one, many
-from src.service.access_service import current_admin, require, require_super
+from src.service.access_service import current_admin, require, require_manager
 from src.service.admin_activity import record
 
 router = APIRouter(tags=['Problem statements'])
@@ -134,7 +134,7 @@ async def save_statement(db, admin, data, statement_id=None):
         if str(before['edition_id']) != str(data.edition_id):
             raise HTTPException(422, 'Cannot move a challenge between editions')
     if data.status == 'PUBLISHED' or (before and before['status'] == 'PUBLISHED'):
-        require_super(admin)
+        require_manager(admin)
     valid = await one(db, '''SELECT ed.domain_id FROM public.edition_domains ed
         JOIN public.domains d ON d.id=ed.domain_id
         JOIN public.problem_statement_tracks t ON t.id=:track
@@ -172,7 +172,7 @@ async def update(statement_id: UUID, data: StatementInput, db: AsyncSession = De
 
 @router.delete('/admin/problem-statements/{statement_id}')
 async def delete(statement_id: UUID, db: AsyncSession = Depends(get_db_session), admin: dict = Depends(current_admin)):
-    require_super(admin)
+    require_manager(admin)
     before = await one(db, 'DELETE FROM public.problem_statements WHERE id=:id RETURNING *', {'id': statement_id})
     if not before:
         raise HTTPException(404, 'Challenge not found')

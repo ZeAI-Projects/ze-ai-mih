@@ -3,7 +3,7 @@ from fastapi import APIRouter,Depends,UploadFile,File,HTTPException,Query,Respon
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.exc import IntegrityError
 from database import get_db_session
-from src.service.access_service import current_admin,require,require_super
+from src.service.access_service import MANAGER_ROLES,current_admin,require,require_manager
 from src.service import settings_service, cms_service, form_service, operations_service,export_service,media_library_service
 from src.service.storage_service import upload,signed_url,PUBLIC
 from src.repository.query_utils import one
@@ -84,7 +84,7 @@ async def publish_revision(revision_id:UUID,admin=Depends(current_admin),db:Asyn
 
 @router.post('/cms/upload')
 async def cms_upload(file:UploadFile=File(...),admin=Depends(current_admin),db:AsyncSession=Depends(get_db_session)):
-    if admin['role']!='SUPER_ADMIN':
+    if admin['role'] not in MANAGER_ROLES:
         permissions=await __import__('src.service.access_service',fromlist=['permissions']).permissions(db,admin)
         if not ({'SITE_CONTENT_EDIT','GALLERY_EDIT'}&permissions):raise HTTPException(403,'Cannot upload CMS media')
     result=await upload(db,bucket=PUBLIC,file=file,admin_id=admin['id'])
@@ -197,15 +197,15 @@ async def file_access(asset_id:UUID,admin=Depends(current_admin),db:AsyncSession
     item=await one(db,'''SELECT id,storage_bucket,storage_path,file_url,registration_id
       FROM public.file_assets WHERE id=:id''',{'id':asset_id})
     if not item:raise HTTPException(404,'File not found')
-    if item['storage_bucket']=='miih-registration-private':require_super(admin)
+    if item['storage_bucket']=='miih-registration-private':require_manager(admin)
     elif item['storage_bucket']=='miih-exports-private':
-        require_super(admin) # Conservative: reports include private data.
+        require_manager(admin) # Conservative: reports include private data.
     else:await require(db,admin,'SITE_PREVIEW')
     return {'url':await signed_url(item),'expires_in_seconds':120}
 
 @router.get('/permission-catalog')
 async def permission_catalog(admin=Depends(current_admin),db:AsyncSession=Depends(get_db_session)):
-    require_super(admin)
+    require_manager(admin)
     from src.repository.query_utils import many
     return await many(db,'''SELECT permission_key,module_key,display_name,description,
       assignable_to_admin,is_active,sort_order FROM public.admin_permission_catalog
@@ -213,15 +213,16 @@ async def permission_catalog(admin=Depends(current_admin),db:AsyncSession=Depend
 
 @router.get('/admins')
 async def admin_list(status:str|None=None,admin=Depends(current_admin),db:AsyncSession=Depends(get_db_session)):
-    require_super(admin)
+    require_manager(admin)
     from src.repository.query_utils import many
-    return await many(db,'''SELECT id,full_name,email,role,approval_status,requested_at,
-       approved_at,last_login_at FROM public.admin_users
+    return await many(db,'''SELECT id,full_name,email,role,approval_status,account_status,
+       account_status_changed_at,account_status_changed_by,deleted_at,deleted_by,
+       deletion_reason,requested_at,approved_at,last_login_at FROM public.admin_users
        WHERE (CAST(:status AS text) IS NULL OR approval_status=:status) ORDER BY requested_at DESC''',{'status':status})
 
 @router.get('/admins/{admin_id}/grants')
 async def grants(admin_id:UUID,admin=Depends(current_admin),db:AsyncSession=Depends(get_db_session)):
-    require_super(admin)
+    require_manager(admin)
     from src.repository.query_utils import many
     return await many(db,'''SELECT a.permission_key,c.display_name,a.is_granted,a.granted_at
      FROM public.admin_permission_assignments a JOIN public.admin_permission_catalog c

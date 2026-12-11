@@ -19,7 +19,7 @@ class AdminRepository:
         statement = select(AdminPermissionCatalog.permission_key).where(
             AdminPermissionCatalog.is_active.is_(True)
         )
-        if admin.role != 'SUPER_ADMIN':
+        if admin.role not in {'HR_MANAGER', 'SUPER_ADMIN'}:
             statement = statement.join(
                 AdminPermissionAssignment,
                 AdminPermissionAssignment.permission_key == AdminPermissionCatalog.permission_key,

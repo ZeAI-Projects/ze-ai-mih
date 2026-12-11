@@ -13,7 +13,7 @@ const columns: Record<string, string[]> = {
 };
 type Props = { datasets: string[]; defaultStatus?: string; label?: string };
 export function AdminExportButton({ datasets, defaultStatus = '', label = 'Export sheet' }: Props) {
-  const { can, superAdmin } = useAdmin();
+  const { can, adminManager } = useAdmin();
   const [open, setOpen] = useState(false);
   const [dataset, setDataset] = useState(datasets[0]);
   const [format, setFormat] = useState('XLSX');
@@ -25,7 +25,7 @@ export function AdminExportButton({ datasets, defaultStatus = '', label = 'Expor
   const [domains, setDomains] = useState<Domain[]>([]);
   const [busy, setBusy] = useState(false);const [error,setError] = useState('');const [success,setSuccess]=useState('');
   useEffect(()=>{if(open)setStatus(defaultStatus);},[open,defaultStatus]);
-  const available = datasets.filter(x => x !== 'PAYMENTS' || superAdmin);
+  const available = datasets.filter(x => x !== 'PAYMENTS' || adminManager);
   useEffect(() => {
     if(!open) return;
     void get<{id:string;title:string}[]>('/admin/editions',true).then(setEditions).catch(()=>{});

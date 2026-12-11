@@ -1,7 +1,7 @@
 from fastapi import HTTPException
 from sqlalchemy import text
 from src.repository.query_utils import one,many,scalar
-from src.service.access_service import require,require_super
+from src.service.access_service import require,require_manager
 from src.service.admin_activity import record
 
 async def list_versions(db,admin,eid):
@@ -82,7 +82,7 @@ async def rename_version(db, admin, version, payload):
     if not previous:
         raise HTTPException(404, 'Form version not found')
     if previous['status'] != 'DRAFT':
-        require_super(admin)
+        require_manager(admin)
     else:
         await require(db, admin, 'FORM_EDIT')
     if previous['name'] == new_name:
@@ -160,7 +160,7 @@ async def add_option(db,admin,qid,payload):
     return row
 
 async def publish(db,admin,version):
-    require_super(admin)
+    require_manager(admin)
     target=await one(db,'''SELECT * FROM public.form_versions WHERE id=:id''',{'id':version})
     if not target:raise HTTPException(404,'Form not found')
     if target['status']!='DRAFT':raise HTTPException(409,'Only draft versions can be published')

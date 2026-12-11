@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from datetime import datetime,timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db_session
-from src.service.access_service import current_admin,require_super
+from src.service.access_service import current_admin,require_manager
 from src.repository.query_utils import one,many
 from src.service.payment_pricing import payment_rules_from_config
 
@@ -30,7 +30,7 @@ async def configuration(code:str,db:AsyncSession=Depends(get_db_session)):
 @router.get('/test-editions/{code}/registration-config')
 async def internal_test_configuration(code:str, db:AsyncSession=Depends(get_db_session),
                                       admin:dict=Depends(current_admin)):
-    require_super(admin)
+    require_manager(admin)
     if code!='MIIH_TEST_48H':
         raise HTTPException(404,'Internal test edition not found')
     return await _load_config(code,db)

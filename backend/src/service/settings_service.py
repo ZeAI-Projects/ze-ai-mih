@@ -2,7 +2,7 @@ import json
 from fastapi import HTTPException
 from sqlalchemy import text
 from src.repository.query_utils import one,many,scalar
-from src.service.access_service import require,require_super
+from src.service.access_service import MANAGER_ROLES,require,require_manager
 from src.service.admin_activity import record
 from src.service.payment_pricing import DUMMY_URL, normalize_team_size_pricing, payment_rules_from_config, safe_payment_link
 
@@ -16,9 +16,9 @@ async def update_edition(db,admin,eid,payload):
     if not updates:raise HTTPException(422,'No values provided')
     previous=await one(db,'SELECT * FROM public.hackathon_editions WHERE id=:id',{'id':eid})
     if not previous:raise HTTPException(404,'Edition not found')
-    if previous['is_published']:require_super(admin)
+    if previous['is_published']:require_manager(admin)
     columns=', '.join(f'{key}=:{key}' for key in updates)  # Pydantic's fixed field names only.
-    if admin['role']=='SUPER_ADMIN':
+    if admin['role'] in MANAGER_ROLES:
         columns+=', is_published=TRUE, published_at=COALESCE(published_at, now())'
     # Publishing information here does not change status to OPEN or collect money.
     row=await one(db,f'''UPDATE public.hackathon_editions SET {columns},modified_by=:actor
@@ -29,12 +29,12 @@ async def update_edition(db,admin,eid,payload):
     return row
 
 async def publish_edition(db,admin,eid,open_registration:bool):
-    require_super(admin)
+    require_manager(admin)
     edition=await one(db,'SELECT * FROM public.hackathon_editions WHERE id=:id FOR UPDATE',{'id':eid})
     if not edition:raise HTTPException(404,'Edition not found')
     if open_registration:
         # Registration status must never implicitly publish an admin-created draft.
-        # Super Admin chooses the exact version via POST /forms/versions/{id}/publish.
+        # An administrator manager chooses the exact version via POST /forms/versions/{id}/publish.
         readiness = await edition_readiness(db,admin,eid)
         # These two items are set by the same atomic publish operation.
         blockers = [c['label'] for c in readiness['checks']
@@ -51,7 +51,7 @@ async def publish_edition(db,admin,eid,open_registration:bool):
     return row
 
 async def payment_settings(db,admin,eid):
-    require_super(admin)
+    require_manager(admin)
     rows=await many(db,'''SELECT * FROM public.payment_settings WHERE edition_id=:id
        ORDER BY config_version DESC''',{'id':eid})
     for row in rows:
@@ -71,7 +71,7 @@ def validate_team_size_pricing(rules):
         raise HTTPException(422,str(error)) from error
 
 async def change_payment_settings(db,admin,eid,payload):
-    require_super(admin)
+    require_manager(admin)
     edition=await one(db,'SELECT id,edition_code,max_team_size FROM public.hackathon_editions WHERE id=:id FOR UPDATE',{'id':eid})
     if not edition:raise HTTPException(404,'Edition not found')
     pricing=validate_team_size_pricing(payload.team_size_pricing)

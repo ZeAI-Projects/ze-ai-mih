@@ -12,7 +12,7 @@ type MediaItem = {
 
 /** One simple media-editing page, with no website iframe or developer selectors. */
 export function MediaStudio(){
-  const {can, superAdmin, notify}=useAdmin();
+  const {can, adminManager, notify}=useAdmin();
   const media=useResource<MediaItem[]>('/admin/media/library',[]);
   const [search,setSearch]=useState('');
   const [category,setCategory]=useState('ALL');const [adding,setAdding]=useState(false);const [newLabel,setNewLabel]=useState('');const [newCategory,setNewCategory]=useState('Hackathon Photos');const [newKind,setNewKind]=useState<'IMAGE'|'VIDEO'>('IMAGE');
@@ -70,13 +70,13 @@ export function MediaStudio(){
     finally{setBusy(false);}
   }
   async function restore(){
-    if(!item||!superAdmin||!await adminConfirm('Restore the original website asset and archive its replacements?','Restore original'))return;
+    if(!item||!adminManager||!await adminConfirm('Restore the original website asset and archive its replacements?','Restore original'))return;
     setBusy(true);setError('');
     try{await post(`/admin/media/library/${item.key}/restore`,{},true);setUploadedId('');setPreviewUrl('');media.reload();notify('Original media restored.');}
     catch(e){setError(e instanceof Error?e.message:'Restore failed.');}finally{setBusy(false);}
   }
   async function publish(){
-    if(!item?.draft_revision_id||!superAdmin)return;
+    if(!item?.draft_revision_id||!adminManager)return;
     const yes=await adminConfirm(`Publish the new ${item.kind==='VIDEO'?'video':'image'} for “${item.label}”? Visitors will see this replacement.`, 'Publish media');
     if(!yes)return;
     setBusy(true);setError('');
@@ -113,9 +113,9 @@ export function MediaStudio(){
           <label className="miih-media-edit-field">Image description / alternative text<input value={alt} disabled={!canEdit||busy} onChange={e=>setAlt(e.target.value)} placeholder="Describe this media for visitors"/></label>
           {canEdit?<label className="miih-media-file-button">＋ Choose replacement {item.kind==='VIDEO'?'video':'image'}
             <input type="file" hidden disabled={busy} accept={item.kind==='VIDEO'?'video/mp4,video/webm':'image/png,image/jpeg,image/webp'} onChange={e=>{const f=e.target.files?.[0];if(f)void chooseFile(f);e.currentTarget.value='';}}/></label>
-            :<p className="miih-media-hint">You have viewing access. Ask Super Admin for media-edit permissions.</p>}
+            :<p className="miih-media-hint">You have viewing access. Ask an administrator manager for media-edit permissions.</p>}
           <div className="miih-media-actions"><button type="button" disabled={!uploadedId||busy||!canEdit} onClick={()=>void saveDraft()} className="miih-admin-primary">{busy?'Working…':'Save Draft'}</button>
-            {superAdmin&&<button type="button" disabled={!item.draft_revision_id||busy} onClick={()=>void publish()} className="miih-admin-outline">Publish Change</button>}{superAdmin&&!item.is_new&&<button type="button" disabled={busy||(!item.published_revision_id&&!item.draft_revision_id)} onClick={()=>void restore()} className="miih-admin-outline">Restore original</button>}</div>
+            {adminManager&&<button type="button" disabled={!item.draft_revision_id||busy} onClick={()=>void publish()} className="miih-admin-outline">Publish Change</button>}{adminManager&&!item.is_new&&<button type="button" disabled={busy||(!item.published_revision_id&&!item.draft_revision_id)} onClick={()=>void restore()} className="miih-admin-outline">Restore original</button>}</div>
           {error&&<div className="miih-admin-error" role="alert">{error}</div>}
           <p className="miih-media-hint">The original file is retained. Only a published replacement changes the public website.</p>
         </>}

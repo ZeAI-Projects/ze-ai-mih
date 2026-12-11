@@ -1,4 +1,58 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
+
+type TeamFixture = { id:string; status:string; team_name:string };
+type PaymentReply = { status?:number; body:unknown };
+async function setupTeamsApi(
+  page:Page,
+  role:string,
+  teams:TeamFixture[],
+  payments:(teamId:string)=>PaymentReply|Promise<PaymentReply>,
+){
+  await page.addInitScript(() => {
+    sessionStorage.setItem('miih.admin.session', JSON.stringify({ access_token: 'ui-test-only' }));
+    localStorage.setItem('miih.admin.theme', 'light');
+  });
+  const paymentRequests:string[]=[];
+  const reviewRequests:Record<string,unknown>[]=[];
+  await page.route('**/api/v1/**', async route => {
+    const path=new URL(route.request().url()).pathname;
+    if(path.endsWith('/admin/me')){
+      return route.fulfill({json:{id:'ui-test',full_name:'UI Test Admin',email:'admin@example.invalid',role,approval_status:'APPROVED'}});
+    }
+    if(path.endsWith('/admin/permissions')){
+      return route.fulfill({json:{role,permissions:['TEAMS_VIEW','REGISTRATION_REVIEW']}});
+    }
+    if(path==='/api/v1/admin/teams'){
+      return route.fulfill({json:teams.map(team=>({...team,team_id:team.id,registration_code:`REG-${team.id}`}))});
+    }
+    const paymentMatch=path.match(/\/admin\/teams\/([^/]+)\/payments$/);
+    if(paymentMatch){
+      paymentRequests.push(paymentMatch[1]);
+      const reply=await payments(paymentMatch[1]);
+      return route.fulfill({status:reply.status||200,json:reply.body});
+    }
+    if(path.startsWith('/api/v1/admin/revenue/payments/')&&route.request().method()==='PATCH'){
+      const body=route.request().postDataJSON() as Record<string,unknown>;
+      reviewRequests.push(body);
+      return route.fulfill({json:{id:path.split('/').pop(),status:body.status}});
+    }
+    const detailMatch=path.match(/\/admin\/teams\/([^/]+)$/);
+    if(detailMatch){
+      const team=teams.find(item=>item.id===detailMatch[1]);
+      return route.fulfill({json:{id:team?.id,team_name:team?.team_name,status:team?.status,members:[],answers:[]}});
+    }
+    if(path.endsWith('/signed-url')){
+      return route.fulfill({json:{url:'https://storage.example.invalid/private-proof'}});
+    }
+    return route.fulfill({json:[]});
+  });
+  return {paymentRequests,reviewRequests};
+}
+
+const paymentRecord=(id:string,transactionId:string)=>({
+  id,transaction_id:transactionId,claimed_amount:3000,currency:'INR',status:'PENDING',
+  proof_file_id:null,submitted_at:'2026-11-11T00:00:00Z',verified_at:null,
+});
 
 test('team payment and review actions match light and dark admin themes', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -21,7 +75,10 @@ test('team payment and review actions match light and dark admin themes', async 
       return route.fulfill({ json: { id: 'team-id', team_name: 'Test Team', registration_code: 'REG-001', status: 'SUBMITTED', members: [], answers: [] } });
     }
     if (path.endsWith('/admin/teams/team-id/payments')) {
-      return route.fulfill({ json: [{ id: 'payment-id', transaction_id: 'TXN-001', claimed_amount: 3000, status: 'PENDING', proof_file_id: null }] });
+      return route.fulfill({ json: [{ ...paymentRecord('payment-id','TXN-001'), proof_file_id: 'proof-id', verified_at: '2026-11-12T00:00:00Z' }] });
+    }
+    if (path.endsWith('/admin/files/proof-id/signed-url')) {
+      return route.fulfill({ json: { url: 'https://storage.example.invalid/private-proof' } });
     }
     return route.fulfill({ json: [] });
   });
@@ -35,6 +92,10 @@ test('team payment and review actions match light and dark admin themes', async 
   await expect(verify).toBeVisible();
   await expect(rejectProof).toBeVisible();
   await expect(rejectTeam).toBeVisible();
+  await expect(drawer.getByText('Amount: 3,000 INR')).toBeVisible();
+  await expect(drawer.getByText('Submitted: 11 Nov 2026')).toBeVisible();
+  await expect(drawer.getByText('Verified: 12 Nov 2026')).toBeVisible();
+  await expect(drawer.getByRole('link', { name: 'Open private payment screenshot ↗' })).toBeVisible();
 
   for (const theme of ['light', 'dark']) {
     if (theme === 'dark') {
@@ -47,6 +108,102 @@ test('team payment and review actions match light and dark admin themes', async 
     await expect(rejectProof).toHaveCSS('background-color', theme === 'light' ? 'rgb(255, 255, 255)' : 'rgb(17, 18, 35)');
     await expect(rejectTeam).toHaveCSS('color', theme === 'light' ? 'rgb(163, 40, 73)' : 'rgb(255, 153, 175)');
   }
+});
+
+test('HR managers can view draft payment evidence without review actions', async ({page})=>{
+  const requests=await setupTeamsApi(page,'HR_MANAGER',[{id:'draft-id',status:'DRAFT',team_name:'Draft Team'}],async()=>({body:[paymentRecord('draft-payment','TXN-DRAFT')]}));
+  await page.goto('/admin/teams?status=DRAFT');
+  await page.getByRole('button',{name:'View ↗'}).click();
+  const drawer=page.locator('.miih-admin-drawer');
+  await expect(drawer.getByRole('region',{name:'Payment Evidence'})).toBeVisible();
+  await expect(drawer.getByText('Transaction: TXN-DRAFT')).toBeVisible();
+  await expect(drawer.getByText('Payment review is unavailable until the team is submitted.')).toBeVisible();
+  await expect(drawer.getByRole('button',{name:'Verify payment'})).toHaveCount(0);
+  await expect(drawer.getByRole('button',{name:'Reject proof'})).toHaveCount(0);
+  expect(requests.paymentRequests.length).toBeGreaterThan(0);
+  expect(requests.paymentRequests.every(id=>id==='draft-id')).toBe(true);
+});
+
+test('admins do not fetch manager-only payment evidence', async ({page})=>{
+  const requests=await setupTeamsApi(page,'ADMIN',[{id:'team-id',status:'SUBMITTED',team_name:'Test Team'}],async()=>({body:[paymentRecord('payment-id','TXN-001')]}));
+  await page.goto('/admin/teams');
+  await page.getByRole('button',{name:'View ↗'}).click();
+  await expect(page.locator('.miih-admin-drawer')).toBeVisible();
+  await expect(page.getByRole('region',{name:'Payment Evidence'})).toHaveCount(0);
+  expect(requests.paymentRequests).toEqual([]);
+});
+
+test('empty payment response has an explicit empty state', async ({page})=>{
+  await setupTeamsApi(page,'SUPER_ADMIN',[{id:'team-id',status:'SUBMITTED',team_name:'Test Team'}],async()=>({body:[]}));
+  await page.goto('/admin/teams');
+  await page.getByRole('button',{name:'View ↗'}).click();
+  const drawer=page.locator('.miih-admin-drawer');
+  await expect(drawer.getByText('No payment evidence submitted yet.')).toBeVisible();
+});
+
+test('payment evidence API failure is visible', async ({page})=>{
+  await setupTeamsApi(page,'HR_MANAGER',[{id:'team-id',status:'SUBMITTED',team_name:'Test Team'}],async()=>({status:503,body:{detail:'Payment service unavailable'}}));
+  await page.goto('/admin/teams');
+  await page.getByRole('button',{name:'View ↗'}).click();
+  const drawer=page.locator('.miih-admin-drawer');
+  await expect(drawer.getByRole('alert')).toContainText('Payment service unavailable');
+  await expect(drawer.getByText('No payment evidence submitted yet.')).toHaveCount(0);
+});
+
+test('verification and rejection keep their existing API actions', async ({page})=>{
+  const api=await setupTeamsApi(page,'SUPER_ADMIN',[
+    {id:'verify-team',status:'SUBMITTED',team_name:'Verify Team'},
+    {id:'reject-team',status:'REVIEW',team_name:'Reject Team'},
+  ],async teamId=>({body:[paymentRecord(`payment-${teamId}`,`TXN-${teamId}`)]}));
+  await page.goto('/admin/teams');
+  const views=page.getByRole('button',{name:'View ↗'});
+  await views.nth(0).click();
+  const drawer=page.locator('.miih-admin-drawer');
+  await drawer.getByRole('button',{name:'Verify payment'}).click();
+  await page.getByRole('dialog',{name:'Payment review'}).getByRole('button',{name:'Confirm'}).click();
+  await expect.poll(()=>api.reviewRequests.length).toBe(1);
+  expect(api.reviewRequests[0]).toMatchObject({status:'VERIFIED'});
+  await drawer.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('button',{name:'View ↗'}).nth(1).click();
+  await drawer.getByRole('button',{name:'Reject proof'}).click();
+  const reasonDialog=page.getByRole('dialog',{name:'Reason for rejecting this payment'});
+  await reasonDialog.getByLabel('Reason for rejecting this payment').fill('Invalid proof');
+  await reasonDialog.getByRole('button',{name:'Continue'}).click();
+  await page.getByRole('dialog',{name:'Payment review'}).getByRole('button',{name:'Confirm'}).click();
+  await expect.poll(()=>api.reviewRequests.length).toBe(2);
+  expect(api.reviewRequests[1]).toMatchObject({status:'REJECTED',rejection_reason:'Invalid proof'});
+});
+
+test('switching teams ignores an older payment response and clears data on failure', async ({page})=>{
+  let releaseFirst:(()=>void)|undefined;
+  const firstRequest=new Promise<void>(resolve=>{releaseFirst=resolve;});
+  await setupTeamsApi(page,'SUPER_ADMIN',[
+    {id:'team-a',status:'SUBMITTED',team_name:'Team A'},
+    {id:'team-b',status:'SUBMITTED',team_name:'Team B'},
+    {id:'team-c',status:'SUBMITTED',team_name:'Team C'},
+  ],async teamId=>{
+    if(teamId==='team-a'){
+      await firstRequest;
+      return {body:[paymentRecord('payment-a','TXN-TEAM-A')]};
+    }
+    if(teamId==='team-b')return {body:[paymentRecord('payment-b','TXN-TEAM-B')]};
+    return {status:503,body:{detail:'Team C payment lookup failed'}};
+  });
+  await page.goto('/admin/teams');
+  const viewButtons=page.getByRole('button',{name:'View ↗'});
+  await viewButtons.nth(0).click();
+  const drawer=page.locator('.miih-admin-drawer');
+  await expect(drawer.getByText('Loading payment evidence…')).toBeVisible();
+  await drawer.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('button',{name:'View ↗'}).nth(1).click();
+  await expect(drawer.getByText('Transaction: TXN-TEAM-B')).toBeVisible();
+  releaseFirst?.();
+  await expect(drawer.getByText('Transaction: TXN-TEAM-B')).toBeVisible();
+  await expect(drawer.getByText('Transaction: TXN-TEAM-A')).toHaveCount(0);
+  await drawer.getByRole('button',{name:'Close'}).click();
+  await page.getByRole('button',{name:'View ↗'}).nth(2).click();
+  await expect(drawer.getByRole('alert')).toContainText('Team C payment lookup failed');
+  await expect(drawer.getByText('Transaction: TXN-TEAM-B')).toHaveCount(0);
 });
 
 test('admin normalizes, edits, removes, saves and reloads threshold-only payment rules', async ({ page }) => {

@@ -35,7 +35,7 @@ class _Session:
 
     async def execute(self, statement, parameters=None):
         self.statements.append((str(statement), parameters or {}))
-        if 'SELECT id, role, approval_status FROM public.admin_users' in str(statement):
+        if 'SELECT id, role, approval_status, account_status FROM public.admin_users' in str(statement):
             return _Result(self.row)
         return _Result()
 
@@ -46,7 +46,12 @@ class _Session:
 @pytest.mark.parametrize('decision', ['APPROVED', 'REJECTED'])
 def test_admin_review_uses_one_explicit_parameter_type(decision):
     actor, target = uuid4(), uuid4()
-    session = _Session({'id': target, 'role': 'ADMIN', 'approval_status': 'PENDING'})
+    session = _Session({
+        'id': target,
+        'role': 'ADMIN',
+        'approval_status': 'PENDING',
+        'account_status': 'ACTIVE',
+    })
     result = asyncio.run(AdminManagementRepository(session).decide(actor, target, decision, None))
 
     assert result == 'OK'
@@ -58,6 +63,23 @@ def test_admin_review_uses_one_explicit_parameter_type(decision):
     assert parameters['status'] == decision
     assert any('INSERT INTO public.admin_approval_history' in sql for sql, _ in session.statements)
     assert any('INSERT INTO public.admin_audit_logs' in sql for sql, _ in session.statements)
+
+
+def test_deleted_admin_cannot_receive_approval_decision():
+    actor, target = uuid4(), uuid4()
+    session = _Session({
+        'id': target,
+        'role': 'ADMIN',
+        'approval_status': 'PENDING',
+        'account_status': 'DELETED',
+    })
+    result = asyncio.run(
+        AdminManagementRepository(session).decide(
+            actor, target, 'APPROVED', None,
+        ),
+    )
+    assert result == 'PROTECTED'
+    assert session.commits == 0
 
 
 @pytest.mark.parametrize('decision', ['VERIFIED', 'REJECTED'])

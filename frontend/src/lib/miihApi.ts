@@ -11,7 +11,7 @@ export interface FormSection { id: string; section_key: string; title: string; d
 export interface PaymentPricingRule { min_members: number; fee_amount: number; razorpay_payment_url: string }
 export interface PaymentConfig { button_label: string; payment_url: string | null; payment_enabled: boolean; placeholder_url?: string; fee_amount?: number; currency?: string; payment_required?: boolean; proof_required?: boolean; team_size_pricing?: PaymentPricingRule[] }
 export interface RegistrationConfig { edition: Edition; domains: Domain[]; form?: {id:string;version_number:number;name:string} | null; sections: FormSection[]; payment: PaymentConfig; registration_enabled: boolean }
-export interface AdminProfile { id: string; full_name: string; email: string; role: 'SUPER_ADMIN'|'ADMIN'; approval_status: string }
+export interface AdminProfile { id: string; full_name: string; email: string; role: 'HR_MANAGER'|'SUPER_ADMIN'|'ADMIN'; approval_status: string; account_status?: 'ACTIVE'|'SUSPENDED'|'DEACTIVATED'|'DELETED' }
 export interface CmsSlot { id: string; page_key: string; section_key: string; slot_key: string; slot_type: string; editor_label: string; editor_help?: string; is_editable?: boolean; published_revision?: number | null; latest_draft_revision?: number | null }
 export interface CmsRevision { slot_id: string; section_key: string; slot_key: string; slot_type: string; editor_label: string; revision_id: string | null; status: string | null; text_value?: string | null; link_url?: string | null; alt_text?: string | null; asset_file_id?: string | null; poster_file_id?: string | null; asset_url?: string | null; content_json?: JsonRecord; is_visible?: boolean; display_order?: number }
 
