@@ -63,10 +63,11 @@ async def _submission_errors(db,rid,registration):
         and (error==field_key or error.startswith(field_key+':'))
     )]
 
-async def authorized_draft(db,rid,token,lock=False):
+async def authorized_draft(db,rid,token,lock=False,allow_submitted=False):
     reg=await RegistrationRepository(db).registration(rid,lock=lock)
     verify_draft_token(reg,token)
-    if reg['status']!='DRAFT':raise HTTPException(409,'Registration is no longer editable')
+    if reg['status']!='DRAFT' and not allow_submitted:
+        raise HTTPException(409,'Registration is no longer editable')
     return reg
 
 async def create_draft(db,edition_code):
@@ -274,6 +275,19 @@ async def save_answers(db,rid,token,payload):
 
 async def record_payment(db,rid,token,payload):
     reg=await authorized_draft(db,rid,token,lock=True)
+    transaction_id=payload.transaction_id.strip()
+    existing=await one(db,'''SELECT proof_file_id,status FROM public.payment_submissions
+      WHERE registration_id=:rid AND transaction_id=:txn
+        AND proof_file_id IS NOT DISTINCT FROM :file LIMIT 1''',
+      {'rid':rid,'txn':transaction_id,'file':payload.proof_file_id})
+    if existing:
+        await db.commit()
+        return {'status':existing['status'],'message':'Payment evidence was already recorded.'}
+    conflicting=await one(db,'''SELECT id FROM public.payment_submissions
+      WHERE registration_id=:rid AND transaction_id=:txn LIMIT 1''',
+      {'rid':rid,'txn':transaction_id})
+    if conflicting:
+        raise HTTPException(409,'Payment evidence already exists for this transaction ID')
     pay=await one(db,'''SELECT * FROM public.payment_settings
       WHERE edition_id=:edition AND is_active ORDER BY config_version DESC LIMIT 1''',
       {'edition':reg['edition_id']})
@@ -318,10 +332,10 @@ async def record_payment(db,rid,token,payload):
     await db.execute(text('''INSERT INTO public.payment_submissions
       (registration_id,payment_setting_id,transaction_id,proof_file_id,claimed_amount,currency)
       VALUES (:rid,:config,:txn,:file,:fee,:currency)'''),
-      {'rid':rid,'config':pay['id'],'txn':payload.transaction_id.strip(),
+      {'rid':rid,'config':pay['id'],'txn':transaction_id,
        'file':payload.proof_file_id,'fee':fee_amount,'currency':pay['currency']})
     # Keep dynamic registration questions consistent with the payment evidence.
-    for key,value,fid in (('payment_transaction_id',payload.transaction_id.strip(),None),
+    for key,value,fid in (('payment_transaction_id',transaction_id,None),
                           ('payment_proof',None,payload.proof_file_id)):
         q=await one(db,'''SELECT q.id FROM public.form_questions q JOIN public.form_sections s ON s.id=q.section_id
           WHERE s.form_version_id=:fv AND q.field_key=:key AND q.is_active''',
@@ -339,10 +353,22 @@ async def record_payment(db,rid,token,payload):
 async def errors(db,rid,token):
     reg=await RegistrationRepository(db).registration(rid)
     verify_draft_token(reg,token)
+    if reg.get('status')!='DRAFT':
+        if reg.get('submitted_at') is not None and reg.get('team_id'):
+            return []
+        raise HTTPException(409,'Registration is no longer editable')
     return await _submission_errors(db,rid,reg)
 
 async def submit(db,rid,token):
-    reg=await authorized_draft(db,rid,token,lock=True)
+    reg=await authorized_draft(db,rid,token,lock=True,allow_submitted=True)
+    if reg['status']!='DRAFT':
+        if reg.get('submitted_at') is None or not reg.get('team_id'):
+            raise HTTPException(409,'Registration is no longer editable')
+        await db.commit()
+        return {'team_id':reg['team_id'],'registration_code':reg['registration_code'],
+                'team_name':reg['team_name'],'submitted_at':reg['submitted_at'],
+                'status':'SUBMITTED',
+                'payment_status':'NOT_REQUIRED' if reg['edition_code']=='MIIH_TEST_48H' else 'DETAILS_RECEIVED'}
     current=await _submission_errors(db,rid,reg)
     if current: raise HTTPException(422,{'validation_errors':current})
     from sqlalchemy import text

@@ -58,6 +58,8 @@ async def test_payment_evidence_saves_team_size_fee_and_registration_association
     monkeypatch.setattr(registration_service,'authorized_draft',AsyncMock(return_value=registration))
     monkeypatch.setattr(registration_service,'scalar',AsyncMock(return_value=3))
     monkeypatch.setattr(registration_service,'one',AsyncMock(side_effect=[
+        None,
+        None,
         payment,
         {'id':proof_id},
         None,
@@ -76,6 +78,77 @@ async def test_payment_evidence_saves_team_size_fee_and_registration_association
     assert insert_params['file']==proof_id
     assert insert_params['fee']==3000
     db.commit.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_payment_evidence_retry_reuses_existing_submission(monkeypatch):
+    registration={
+        'edition_id':'edition-id',
+        'payment_setting_id':'payment-setting-id',
+        'edition_code':'MIIH_UPCOMING',
+        'form_version_id':'form-version-id',
+    }
+    payment={
+        'id':'payment-setting-id',
+        'payment_required':True,
+        'proof_required':True,
+        'fee_amount':3000,
+        'currency':'INR',
+        'razorpay_payment_url':'https://rzp.io/rzp/default',
+        'team_size_pricing':[],
+    }
+    proof_id=uuid4()
+    existing={'proof_file_id':proof_id,'status':'PENDING'}
+    duplicate_checks=0
+    conflict_checks=0
+    async def fake_one(db,query,params):
+        nonlocal duplicate_checks, conflict_checks
+        statement=str(query)
+        if 'FROM public.payment_submissions' in statement:
+            if 'proof_file_id IS NOT DISTINCT FROM' in statement:
+                duplicate_checks+=1
+                return None if duplicate_checks==1 else existing
+            conflict_checks+=1
+            return None
+        if 'FROM public.payment_settings' in statement:return payment
+        if 'FROM public.file_assets' in statement:return {'id':proof_id}
+        return None
+
+    authorized=AsyncMock(return_value=registration)
+    monkeypatch.setattr(registration_service,'authorized_draft',authorized)
+    monkeypatch.setattr(registration_service,'one',fake_one)
+    monkeypatch.setattr(registration_service,'scalar',AsyncMock(return_value=1))
+    db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())
+    payload=SimpleNamespace(transaction_id=' pay_test_1234 ',proof_file_id=proof_id)
+
+    first=await registration_service.record_payment(db,'registration-id','token',payload)
+    second=await registration_service.record_payment(db,'registration-id','token',payload)
+
+    assert first['status']==second['status']=='PENDING'
+    assert duplicate_checks==2
+    assert conflict_checks==1
+    assert sum('INSERT INTO public.payment_submissions' in str(call.args[0])
+               for call in db.execute.await_args_list)==1
+    assert [call.kwargs['lock'] for call in authorized.await_args_list]==[True,True]
+    assert db.commit.await_count==2
+
+@pytest.mark.asyncio
+async def test_payment_evidence_rejects_reused_transaction_with_different_proof(monkeypatch):
+    proof_id=uuid4()
+    monkeypatch.setattr(registration_service,'authorized_draft',AsyncMock(return_value={}))
+    async def fake_one(db,query,params):
+        if 'proof_file_id IS NOT DISTINCT FROM' in str(query):return None
+        return {'id':uuid4()}
+    monkeypatch.setattr(registration_service,'one',fake_one)
+    db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())
+
+    with pytest.raises(HTTPException,match='already exists for this transaction ID'):
+        await registration_service.record_payment(
+            db,'registration-id','token',
+            SimpleNamespace(transaction_id='pay_test_1234',proof_file_id=proof_id),
+        )
+
+    db.execute.assert_not_awaited()
+    db.commit.assert_not_awaited()
 
 @pytest.mark.asyncio
 async def test_payment_evidence_rejects_missing_or_foreign_proof(monkeypatch):
@@ -98,14 +171,14 @@ async def test_payment_evidence_rejects_missing_or_foreign_proof(monkeypatch):
     monkeypatch.setattr(registration_service,'scalar',AsyncMock(return_value=3))
     db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())
 
-    monkeypatch.setattr(registration_service,'one',AsyncMock(return_value=payment))
+    monkeypatch.setattr(registration_service,'one',AsyncMock(side_effect=[None,None,payment]))
     with pytest.raises(HTTPException,match='screenshot is required'):
         await registration_service.record_payment(
             db,'registration-id','token',
             SimpleNamespace(transaction_id='pay_test_1234',proof_file_id=None),
         )
 
-    monkeypatch.setattr(registration_service,'one',AsyncMock(side_effect=[payment,None]))
+    monkeypatch.setattr(registration_service,'one',AsyncMock(side_effect=[None,None,payment,None]))
     with pytest.raises(HTTPException,match='must belong to this registration'):
         await registration_service.record_payment(
             db,'registration-id','token',
@@ -183,7 +256,8 @@ async def test_validation_ignores_questions_removed_from_latest_published_form(m
 
 @pytest.mark.asyncio
 async def test_submit_allows_legacy_form_without_removed_question_answer(monkeypatch):
-    registration={'form_version_id':'legacy-version','edition_id':'edition-id','edition_code':'MIIH_UPCOMING'}
+    registration={'form_version_id':'legacy-version','edition_id':'edition-id','edition_code':'MIIH_UPCOMING',
+                  'status':'DRAFT'}
     monkeypatch.setattr(
         registration_service,
         'authorized_draft',
@@ -218,6 +292,51 @@ async def test_submit_allows_legacy_form_without_removed_question_answer(monkeyp
     assert result['status']=='SUBMITTED'
     assert result['team_id']=='MIIH2027-001'
     db.commit.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_submit_retry_returns_existing_submission(monkeypatch):
+    registration={
+        'status':'APPROVED',
+        'team_id':'MIIH2027-001',
+        'registration_code':'REG-001',
+        'team_name':'Test team',
+        'submitted_at':'2026-11-11T00:00:00Z',
+        'edition_code':'MIIH_UPCOMING',
+    }
+    authorized=AsyncMock(return_value=registration)
+    monkeypatch.setattr(registration_service,'authorized_draft',authorized)
+    db=SimpleNamespace(execute=AsyncMock(),commit=AsyncMock())
+
+    result=await registration_service.submit(db,'draft-id','token')
+
+    assert result=={
+        'team_id':'MIIH2027-001',
+        'registration_code':'REG-001',
+        'team_name':'Test team',
+        'submitted_at':'2026-11-11T00:00:00Z',
+        'status':'SUBMITTED',
+        'payment_status':'DETAILS_RECEIVED',
+    }
+    authorized.assert_awaited_once_with(db,'draft-id','token',lock=True,allow_submitted=True)
+    db.execute.assert_not_awaited()
+    db.commit.assert_awaited_once()
+
+@pytest.mark.asyncio
+async def test_validation_allows_retry_of_already_submitted_registration(monkeypatch):
+    token='registration-edit-token-that-is-long-enough'
+    registration={
+        'status':'SUBMITTED',
+        'team_id':'MIIH2027-001',
+        'submitted_at':'2026-11-11T00:00:00Z',
+        'leader_edit_token_hash':hashlib.sha256(token.encode()).hexdigest(),
+    }
+    monkeypatch.setattr(
+        registration_service.RegistrationRepository,
+        'registration',
+        AsyncMock(return_value=registration),
+    )
+
+    assert await registration_service.errors(None,'draft-id',token)==[]
 
 
 def test_registration_pdf_is_real_pdf():
